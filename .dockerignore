@@ -1,0 +1,12 @@
+.git
+.venv
+__pycache__
+**/__pycache__
+*.pyc
+data
+.env
+.pytest_cache
+frontend/node_modules
+frontend/dist
+docs/images/*.tmp
+.DS_Store

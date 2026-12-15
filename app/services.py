@@ -1,4 +1,12 @@
-"""业务服务层：把数据库主数据翻译成排产问题，执行求解并落库版本。"""
+"""业务服务层 v2：把数据库主数据翻译成排产问题，执行求解并落库版本。
+
+对齐真实车间口径：
+- 双日历：设备按 24H×6 天连续计产能；人员每日 04:00-08:00 无人窗口作为不可用区间；
+- 能力匹配：按设备 capabilities（工序类型 -> 优先等级）选设备，补位设备计入罚项；
+- 一人多机看管比：Operator.machines_per_person 进入硬约束；
+- 三段冻结 + 最小扰动：已开工/即将开工工序冻结；2—7 日内半冻结（只平移不换机，高罚项）；
+  7 日外自由重排（低罚项）。每次重排新建版本，parent_id 形成版本链。
+"""
 
 from __future__ import annotations
 
@@ -19,9 +27,13 @@ from .engine.model import FixedAssignment, Operator, Problem, Task, WorkCenter
 PRIORITY_WEIGHT = {1: 5, 2: 15, 3: 40}
 PRIORITY_LABEL = {1: "普通", 2: "较高", 3: "紧急"}
 FREEZE_HORIZON_MINUTES = int(os.getenv("FREEZE_HORIZON_MINUTES", "120"))
+PLAN_DAYS = int(os.getenv("PLAN_DAYS", "14"))
+SEMI_FREEZE_DAYS = int(os.getenv("SEMI_FREEZE_DAYS", "7"))
+FREE_DISTURBANCE_WEIGHT = 10     # 自由区：每移动一个 job 的扰动成本
+SEMI_DISTURBANCE_WEIGHT = 200    # 半冻结区：只允许平移、不允许换机，扰动成本高
 
 
-def _event_blocks(db: Session, calendar: ShopCalendar, machines, workers):
+def _event_blocks(db: Session, calendar: ShopCalendar):
     mblocks = defaultdict(list)
     wblocks = defaultdict(list)
     now = datetime.now()
@@ -29,11 +41,20 @@ def _event_blocks(db: Session, calendar: ShopCalendar, machines, workers):
         end = event.end or (now.replace(hour=20, minute=0) + timedelta(days=3))
         begin_wm, end_wm = calendar.block(event.start, end)
         payload = event.payload or {}
-        if event.kind == "breakdown" and payload.get("machine_code"):
+        if event.kind in ("breakdown", "maintenance") and payload.get("machine_code"):
             mblocks[payload["machine_code"]].append((begin_wm, end_wm))
         if event.kind == "leave" and payload.get("worker_name"):
             wblocks[payload["worker_name"]].append((begin_wm, end_wm))
     return mblocks, wblocks
+
+
+def _zone(start_wm: int, freeze_minutes: int) -> str:
+    """三段冻结区判定（生产分钟坐标）。"""
+    if start_wm <= freeze_minutes:
+        return "frozen"
+    if start_wm <= SEMI_FREEZE_DAYS * 24 * 60:
+        return "semi"
+    return "free"
 
 
 def build_problem(db: Session, now: datetime | None = None, freeze: bool = True,
@@ -41,11 +62,11 @@ def build_problem(db: Session, now: datetime | None = None, freeze: bool = True,
                   freeze_horizon_minutes: int | None = None) -> tuple[Problem, ShopCalendar]:
     now = now or datetime.now()
     horizon_minutes = FREEZE_HORIZON_MINUTES if freeze_horizon_minutes is None else freeze_horizon_minutes
-    calendar = ShopCalendar(start=now, days=21)
+    calendar = ShopCalendar(start=now, days=PLAN_DAYS)  # 设备日历：24H × 六天
     horizon = calendar.total_minutes
     now_wm = 0
 
-    event_mblocks, event_wblocks = _event_blocks(db, calendar, None, None)
+    event_mblocks, event_wblocks = _event_blocks(db, calendar)
 
     machines: dict[int, WorkCenter] = {}
     by_code: dict[str, int] = {}
@@ -55,7 +76,9 @@ def build_problem(db: Session, now: datetime | None = None, freeze: bool = True,
             blocks.append((0, horizon))
         machines[m.id] = WorkCenter(
             id=m.id, code=m.code, name=m.name, machine_type=m.machine_type,
-            precision_grade=m.precision_grade, efficiency=m.efficiency, blocks=blocks,
+            axis_type=m.axis_type, workshop=m.workshop,
+            precision_grade=m.precision_grade, efficiency=m.efficiency,
+            capabilities=dict(m.capabilities or {}), blocks=blocks,
         )
         by_code[m.code] = m.id
 
@@ -67,20 +90,26 @@ def build_problem(db: Session, now: datetime | None = None, freeze: bool = True,
             blocks.append((0, horizon))
         operators[w.id] = Operator(
             id=w.id, code=w.code, name=w.name, level=w.level,
-            skills=dict(w.skills or {}), blocks=blocks,
+            skills=dict(w.skills or {}), machines_per_person=max(1, w.machines_per_person or 1),
+            workshop=w.workshop, shift_group=w.shift_group, blocks=blocks,
         )
         operator_by_name[w.name] = w.id
 
-    # 冻结：上一版本中已开工 / 已完工，以及即将开工（冻结窗口内）的工序
+    # 人员每日 04:00-08:00 无人窗口
+    for oid in operators:
+        operators[oid].blocks.extend(calendar.unattended_gap_blocks())
+
+    # 冻结：上一版本中已开工 / 已完工，以及冻结窗口内即将开工的工序
     fixed: list[FixedAssignment] = []
     fixed_ends: dict[str, int] = {}
     status_keep: dict[str, dict] = {}
-    if freeze and version is not None:
-        freeze_until = now + timedelta(minutes=horizon_minutes)
+    prev_info: dict[str, dict] = {}
+    if version is not None:
         for a in version.assignments:
-            if a.status in ("doing", "done") or a.start <= freeze_until:
-                start_wm = calendar.to_wm(a.start)
-                dur = max(1, int((a.end - a.start).total_seconds() // 60))
+            start_wm = calendar.to_wm(a.start)
+            dur = max(1, int((a.end - a.start).total_seconds() // 60))
+            prev_info[a.task_key] = {"start": start_wm, "machine_id": a.machine_id, "operator_id": a.operator_id}
+            if freeze and (a.status in ("doing", "done") or a.start <= now + timedelta(minutes=horizon_minutes)):
                 fixed.append(
                     FixedAssignment(key=a.task_key, machine_id=a.machine_id,
                                     operator_id=a.operator_id, start=start_wm, duration=dur)
@@ -90,6 +119,7 @@ def build_problem(db: Session, now: datetime | None = None, freeze: bool = True,
 
     tasks: list[Task] = []
     warnings: list[str] = []
+    semi_frozen: set[str] = set()
     orders = (
         db.query(models.Order)
         .options(joinedload(models.Order.product).joinedload(models.Product.routings))
@@ -100,21 +130,27 @@ def build_problem(db: Session, now: datetime | None = None, freeze: bool = True,
     for order in orders:
         product = order.product
         due = calendar.to_wm(order.due_date)
-        release = max(now_wm, calendar.to_wm(order.release_at))
+        planned_due = calendar.to_wm(order.planned_due_date) if order.planned_due_date else due
+        release = max(now_wm, calendar.to_wm(order.release_at or now))
+        if order.material_ready_at:
+            release = max(release, calendar.to_wm(order.material_ready_at))
         for routing in sorted(product.routings, key=lambda r: r.seq):
             key = f"{order.code}-{routing.seq}"
-            duration = int(round(routing.std_minutes * order.qty + routing.setup_minutes))
+            duration = int(round(routing.std_minutes * order.qty + routing.setup_minutes + routing.first_article_minutes))
             duration = max(10, duration)
-            eligible_m = [
-                mid for mid, m in machines.items()
-                if m.machine_type == routing.machine_type and m.precision_grade >= routing.min_precision
-            ]
+            eligible_m: list[int] = []
+            machine_penalty: dict[int, int] = {}
+            for mid, m in machines.items():
+                level = m.capabilities.get(routing.process_type)
+                if level and m.precision_grade >= routing.min_precision:
+                    eligible_m.append(mid)
+                    machine_penalty[mid] = max(0, level - 1)  # 首选 0 / 补位 1 / 紧急 2
             eligible_w = [
                 oid for oid, o in operators.items()
                 if o.skills.get(routing.process_type, 0) >= routing.required_level
             ]
             if not eligible_m:
-                warnings.append(f"{key} {routing.name}：无满足精度({routing.min_precision})的{routing.machine_type}设备")
+                warnings.append(f"{key} {routing.name}：无满足能力/精度({routing.min_precision})的{routing.process_type}设备")
             if not eligible_w:
                 warnings.append(f"{key} {routing.name}：无技能等级≥{routing.required_level}的{routing.process_type}人员")
             min_start = release
@@ -123,24 +159,44 @@ def build_problem(db: Session, now: datetime | None = None, freeze: bool = True,
                 if prev in fixed_ends:
                     min_start = max(min_start, fixed_ends[prev])
             base_weight = PRIORITY_WEIGHT.get(order.priority, 10)
-            # 已过交期的订单按超期时长自动加权，避免“老单越拖越没人管”
             aging = max(0, min(30, (now_wm - due) // 120)) if due < now_wm else 0
+
+            # 最小扰动 / 半冻结
+            prev_start = None
+            disturbance_weight = 0
+            prev_a = prev_info.get(key)
+            if prev_a:
+                prev_start = prev_a["start"]
+                zone = _zone(prev_start, horizon_minutes) if freeze else "free"
+                if zone == "semi" and prev_a["machine_id"] in eligible_m:
+                    # 半冻结：锁定设备，仅允许平移
+                    eligible_m = [prev_a["machine_id"]]
+                    semi_frozen.add(key)
+                    disturbance_weight = SEMI_DISTURBANCE_WEIGHT
+                elif zone == "free":
+                    disturbance_weight = FREE_DISTURBANCE_WEIGHT
+
             tasks.append(
                 Task(
                     key=key, order_id=order.id, order_code=order.code,
                     product_code=product.code, product_family=product.family,
                     seq=routing.seq, name=routing.name, process_type=routing.process_type,
                     duration=duration, quantity=order.qty, required_level=routing.required_level,
-                    min_start=min_start, due=due,
+                    min_start=min_start, due=due, planned_due=planned_due,
                     priority=order.priority, weight=base_weight + aging,
                     eligible_machines=eligible_m, eligible_operators=eligible_w,
+                    machine_penalty=machine_penalty,
                     setup_minutes=routing.setup_minutes,
+                    first_article_minutes=routing.first_article_minutes,
+                    outsourced=routing.is_outsourced,
+                    prev_start=prev_start, disturbance_weight=disturbance_weight,
                 )
             )
 
     problem = Problem(tasks=tasks, machines=machines, operators=operators,
-                      horizon=horizon, fixed=fixed, windows=[(s, e) for s, e, _, _ in calendar.segments],
-                      warnings=warnings, now=now_wm)
+                      horizon=horizon, fixed=fixed,
+                      windows=[(s, e) for s, e, _, _ in calendar.segments],
+                      warnings=warnings, now=now_wm, semi_frozen=semi_frozen)
     problem.status_keep = status_keep  # type: ignore[attr-defined]
     return problem, calendar
 
@@ -198,6 +254,7 @@ def run_schedule(db: Session, strategy: str = "auto", time_limit: float = 20.0,
             models.Assignment(
                 version_id=version.id,
                 order_id=task.order_id,
+                production_no=task.order_code,
                 task_key=key,
                 seq=task.seq,
                 op_name=task.name,
@@ -214,8 +271,12 @@ def run_schedule(db: Session, strategy: str = "auto", time_limit: float = 20.0,
                 priority=task.priority,
                 status=extra.get("status", "planned"),
                 frozen=bool(a.get("frozen")),
+                first_article_minutes=task.first_article_minutes,
                 good_qty=extra.get("good_qty", 0),
                 scrap_qty=extra.get("scrap_qty", 0),
+                actual_start=extra.get("actual_start"),
+                actual_end=extra.get("actual_end"),
+                actual_minutes=extra.get("actual_minutes", 0),
             )
         )
     db.flush()
@@ -238,6 +299,7 @@ def run_schedule(db: Session, strategy: str = "auto", time_limit: float = 20.0,
         "warnings": problem.warnings[:20],
         "strategy_advice": advice,
         "freeze_horizon_minutes": FREEZE_HORIZON_MINUTES if freeze else 0,
+        "semi_freeze_days": SEMI_FREEZE_DAYS if freeze else 0,
     }
     version.status = "ok"
     db.commit()
@@ -271,6 +333,7 @@ def serialize_assignment(a: models.Assignment) -> dict:
     return {
         "id": a.id,
         "task_key": a.task_key,
+        "production_no": a.production_no,
         "order_code": a.order_code,
         "product_code": a.product_code,
         "seq": a.seq,
@@ -286,6 +349,9 @@ def serialize_assignment(a: models.Assignment) -> dict:
         "frozen": a.frozen,
         "good_qty": a.good_qty,
         "scrap_qty": a.scrap_qty,
+        "actual_minutes": a.actual_minutes,
+        "actual_start": a.actual_start.isoformat(timespec="minutes") if a.actual_start else None,
+        "actual_end": a.actual_end.isoformat(timespec="minutes") if a.actual_end else None,
     }
 
 

@@ -39,7 +39,28 @@ def test_report_progress(client):
     current = client.get("/api/schedule/current").json()
     assignment = current["assignments"][0]
     resp = client.post("/api/progress/report", json={
-        "assignment_id": assignment["id"], "good_qty": 20, "scrap_qty": 1,
+        "assignment_id": assignment["id"], "good_qty": 20, "scrap_qty": 1, "actual_minutes": 180,
     })
     assert resp.status_code == 200
     assert resp.json()["assignment"]["good_qty"] == 20
+    assert resp.json()["assignment"]["actual_minutes"] == 180
+
+
+def test_feasibility_and_warnings(client):
+    feas = client.get("/api/feasibility").json()
+    assert feas["summary"]["orders_total"] >= 10
+    assert "load_heatmap" in feas and feas["orders"][0]["production_no"]
+    warnings = client.get("/api/warnings").json()
+    assert set(["red", "yellow", "orange", "summary"]).issubset(warnings.keys())
+
+
+def test_excel_export_and_import(client):
+    resp = client.get("/api/excel/export")
+    assert resp.status_code == 200 and len(resp.content) > 0
+    # 导入新订单（CSV 文本便于测试）
+    import io
+    csv = "零件图号,零件名称,材料,数量,要求交期,优先级,客户\nHT-99,测试件,6061,10,2026-12-30,2,测试客户\n"
+    r = client.post("/api/excel/import", files={"file": ("orders.csv", io.BytesIO(csv.encode("utf-8-sig")), "text/csv")})
+    assert r.status_code == 200
+    data = r.json()
+    assert data["imported"] == 1 and not data["errors"]

@@ -4,18 +4,20 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, UploadFile
+from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from .. import models, services
+from .. import excel_io, models, services
 from ..ai import llm
-from ..ai.insight import risk_radar
+from ..ai.insight import due_warnings, risk_radar
 from ..ai.nlu import parse_instruction
-from ..ai.strategy import STRATEGIES, recommend_strategy
+from ..ai.strategy import STRATEGIES
 from ..config import DEFAULT_SOLVE_SECONDS
 from ..database import get_db
 from ..engine.calendar import ShopCalendar
+from ..feasibility import feasibility_forecast
 
 router = APIRouter(prefix="/api")
 
@@ -60,6 +62,10 @@ class ReportIn(BaseModel):
     good_qty: int = Field(ge=0)
     scrap_qty: int = Field(default=0, ge=0)
     status: str | None = None
+    actual_minutes: int | None = Field(default=None, ge=0)
+    actual_start: str | None = None
+    actual_end: str | None = None
+    operator_name: str = ""
     note: str = ""
 
 
@@ -83,29 +89,40 @@ def meta():
 def master(db: Session = Depends(get_db)):
     machines = [
         {"code": m.code, "name": m.name, "machine_type": m.machine_type,
-         "precision_grade": m.precision_grade, "status": m.status, "efficiency": m.efficiency}
+         "axis_type": m.axis_type, "workshop": m.workshop, "brand": m.brand, "model": m.model,
+         "precision_grade": m.precision_grade, "status": m.status, "efficiency": m.efficiency,
+         "capabilities": m.capabilities, "travel": m.travel, "accuracy": m.accuracy}
         for m in db.query(models.Machine).order_by(models.Machine.code).all()
     ]
     workers = [
-        {"code": w.code, "name": w.name, "level": w.level, "skills": w.skills, "shift": w.shift}
+        {"code": w.code, "name": w.name, "level": w.level, "skills": w.skills,
+         "workshop": w.workshop, "shift_group": w.shift_group,
+         "machines_per_person": w.machines_per_person, "active": w.active}
         for w in db.query(models.Worker).order_by(models.Worker.code).all()
     ]
     products = [
         {"code": p.code, "name": p.name, "material": p.material, "tolerance_um": p.tolerance_um,
-         "family": p.family,
+         "family": p.family, "drawing_no": p.drawing_no,
          "routings": [
              {"seq": r.seq, "name": r.name, "process_type": r.process_type,
               "std_minutes": r.std_minutes, "setup_minutes": r.setup_minutes,
+              "first_article_minutes": r.first_article_minutes,
               "required_level": r.required_level, "machine_type": r.machine_type,
-              "min_precision": r.min_precision}
+              "min_precision": r.min_precision, "is_outsourced": r.is_outsourced}
              for r in sorted(p.routings, key=lambda x: x.seq)
          ]}
         for p in db.query(models.Product).all()
     ]
     orders = [
-        {"id": o.id, "code": o.code, "product_code": o.product.code, "product_name": o.product.name,
+        {"id": o.id, "code": o.code, "production_no": o.code,
+         "customer_order_no": o.customer_order_no,
+         "product_code": o.product.code, "product_name": o.product.name,
+         "part_no": o.part_no, "drawing_no": o.drawing_no,
          "qty": o.qty, "due_date": o.due_date.isoformat(timespec="minutes"),
+         "planned_due_date": o.planned_due_date.isoformat(timespec="minutes") if o.planned_due_date else None,
+         "material_ready_at": o.material_ready_at.isoformat(timespec="minutes") if o.material_ready_at else None,
          "priority": o.priority, "customer": o.customer, "status": o.status,
+         "wip_status": o.wip_status,
          "release_at": o.release_at.isoformat(timespec="minutes")}
         for o in db.query(models.Order).filter(models.Order.status != "cancelled").order_by(models.Order.due_date).all()
     ]
@@ -350,6 +367,35 @@ def chat(payload: ChatIn, db: Session = Depends(get_db)):
             "version": version_payload, "diff": diff_payload}
 
 
+@router.get("/feasibility")
+def feasibility(db: Session = Depends(get_db)):
+    """第 1 级：交期可行性测算（无限产能，秒级）。"""
+    return feasibility_forecast(db)
+
+
+@router.get("/warnings")
+def warnings(db: Session = Depends(get_db)):
+    """三级交期预警（红/黄/橙）。"""
+    return due_warnings(db)
+
+
+@router.get("/excel/export")
+def excel_export(db: Session = Depends(get_db)):
+    content = excel_io.export_orders(db)
+    return Response(
+        content=content,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": "attachment; filename=orders.xlsx"},
+    )
+
+
+@router.post("/excel/import")
+async def excel_import(file: UploadFile, db: Session = Depends(get_db)):
+    content = await file.read()
+    result = excel_io.import_orders(db, content, file.filename or "")
+    return result
+
+
 @router.post("/events")
 def create_event(payload: EventIn, db: Session = Depends(get_db)):
     now = datetime.now()
@@ -371,14 +417,29 @@ def report(payload: ReportIn, db: Session = Depends(get_db)):
         raise HTTPException(404, "工序任务不存在")
     assignment.good_qty += payload.good_qty
     assignment.scrap_qty += payload.scrap_qty
+    if payload.actual_minutes is not None:
+        assignment.actual_minutes = payload.actual_minutes
+    if payload.actual_start:
+        assignment.actual_start = datetime.fromisoformat(payload.actual_start)
+    if payload.actual_end:
+        assignment.actual_end = datetime.fromisoformat(payload.actual_end)
+    assignment.reported_at = datetime.now()
     if payload.status in ("planned", "doing", "done"):
         assignment.status = payload.status
     elif assignment.good_qty >= assignment.quantity and assignment.quantity > 0:
         assignment.status = "done"
     elif assignment.good_qty > 0:
         assignment.status = "doing"
-    db.add(models.ProgressReport(assignment_id=assignment.id, good_qty=payload.good_qty,
-                                 scrap_qty=payload.scrap_qty, note=payload.note))
+    db.add(models.ProgressReport(assignment_id=assignment.id, production_no=assignment.production_no,
+                                 good_qty=payload.good_qty, scrap_qty=payload.scrap_qty,
+                                 actual_minutes=payload.actual_minutes or 0,
+                                 operator_name=payload.operator_name or assignment.operator_code,
+                                 note=payload.note))
+    # 报工即采工时：回写订单在制状态
+    if assignment.order_id:
+        order = db.get(models.Order, assignment.order_id)
+        if order:
+            order.wip_status = "待检" if assignment.status == "done" and assignment.process_type != "inspect" else order.wip_status
     db.commit()
     version = services.get_version(db, assignment.version_id)
     return {"assignment": services.serialize_assignment(assignment),

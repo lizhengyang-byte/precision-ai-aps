@@ -20,7 +20,7 @@ INTENTS = {
 
 DATE_RE = re.compile(r"(20\d{2})[-/年](\d{1,2})[-/月](\d{1,2})日?|(\d{1,2})[-/月](\d{1,2})日?|(\d{1,2})[号日]")
 QTY_RE = re.compile(r"(?:数量|批量)[^0-9]{0,4}(\d{2,5})")
-MACHINE_RE = re.compile(r"\b([A-Z]{2,4}-[A-Z]?\d{1,3})\b")
+MACHINE_RE = re.compile(r"\b(?:YM-SC-)?([A-Z]{2,5}-?[A-Z]?\d{1,3})\b")
 WORKER_RE = re.compile(r"([\u4e00-\u9fa5]{2,3})(?:请假|缺勤|不在岗|调休|病假)")
 DURATION_RE = re.compile(r"(\d+(?:\.\d+)?)\s*(个?小时|h|H|分钟|天)")
 
@@ -103,10 +103,15 @@ def parse_instruction(text: str, now: datetime | None = None, orders=None, machi
             if m.code.lower() in text.lower() or m.name in text:
                 matched.append(m.code)
         if not matched:
-            for keyword, mtype in (("加工中心", "mill"), ("车床", "lathe"), ("磨床", "grind"),
-                                  ("电火花", "edm"), ("三坐标", "inspect"), ("热处理", "heat")):
+            for keyword, mtypes in (("加工中心", ("mill3", "mill4", "mill5", "gantry", "stringer", "heavy")),
+                                    ("五轴", ("mill5",)), ("四轴", ("mill4",)), ("三轴", ("mill3",)),
+                                    ("龙门", ("gantry",)), ("长桁", ("stringer",)), ("重切", ("heavy",)),
+                                    ("车铣", ("millturn",)), ("车床", ("turn",)), ("排刀", ("turn",)),
+                                    ("磨床", ("grind",)), ("珩磨", ("hone",)), ("钳工", ("bench",)),
+                                    ("锯", ("saw",)), ("检验", ("inspect",)), ("电火花", ("edm",)),
+                                    ("热处理", ("heat",))):
                 if keyword in text:
-                    matched.extend([m.code for m in machines if m.machine_type == mtype])
+                    matched.extend([m.code for m in machines if m.machine_type in mtypes])
         entities["machine_codes"] = matched
     if not entities["machine_codes"]:
         entities["machine_codes"] = MACHINE_RE.findall(text.upper())

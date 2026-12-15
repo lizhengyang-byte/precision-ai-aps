@@ -1,8 +1,10 @@
-"""工厂日历：把自然时间映射为“可生产工时”坐标。
+"""工厂日历：把自然时间映射为「可生产工时」坐标。
 
-精密加工车间通常为两班制（08:00-20:00），周日休息。
-排产引擎全部在“可生产分钟”坐标下计算，输出时再换算回自然时间，
-这样可以避免夜间、休息日造成的空洞影响约束建模。
+v2 变更（对齐真实车间）：
+- 六天工作制（周一~周六），设备按 24H/天 计产能；
+- 人员可用 20H/天（两班 08:00-18:00 / 18:00-次日 04:00），每日 04:00-08:00 为无人窗口，
+  以操作工不可用区间参与约束（保守口径：默认不排「无人化连续加工」）。
+- 排产引擎全部在「可生产分钟」坐标下计算，输出时换算回自然时间，避免周日空洞影响建模。
 """
 
 from __future__ import annotations
@@ -18,13 +20,13 @@ class ShopCalendar:
         self,
         start: datetime,
         days: int = 45,
-        workday_start: int = 8 * 60,
-        workday_end: int = 20 * 60,
-        lunch: tuple[int, int] | None = None,
+        workday_windows: list[tuple[int, int]] | None = None,
         workdays: Iterable[int] = (0, 1, 2, 3, 4, 5),
     ) -> None:
         self.start = start.replace(second=0, microsecond=0)
         self.workdays = set(workdays)
+        # 默认设备日历：全天 24H
+        self.windows = workday_windows or [(0, 24 * 60)]
         self.segments: list[tuple[int, int, datetime, datetime]] = []
         total = 0
         base: date = self.start.date()
@@ -32,8 +34,7 @@ class ShopCalendar:
             d = base + timedelta(days=i)
             if d.weekday() not in self.workdays:
                 continue
-            spans = [(workday_start, workday_end)] if not lunch else [(workday_start, lunch[0]), (lunch[1], workday_end)]
-            for a, b in spans:
+            for a, b in self.windows:
                 wall_start = datetime.combine(d, time()) + timedelta(minutes=a)
                 wall_end = datetime.combine(d, time()) + timedelta(minutes=b)
                 if wall_end <= self.start:
@@ -79,3 +80,23 @@ class ShopCalendar:
 
     def available_minutes(self, work_centers: int = 1) -> int:
         return self.total_minutes * work_centers
+
+    # ------------------------------------------------------------------ 人员无人窗口
+    def unattended_gap_blocks(self, gap_start: int = 4 * 60, gap_end: int = 8 * 60) -> list[tuple[int, int]]:
+        """每日 04:00-08:00 无人窗口，转为可生产分钟下的不可用区间（用于人员约束）。"""
+        blocks: list[tuple[int, int]] = []
+        base: date = self.start.date()
+        for i in range(len(self.segments)):
+            d = base + timedelta(days=i)
+            if d.weekday() not in self.workdays:
+                continue
+            b = datetime.combine(d, time()) + timedelta(minutes=gap_start)
+            e = datetime.combine(d, time()) + timedelta(minutes=gap_end)
+            if e <= self.start:
+                continue
+            if b < self.start:
+                b = self.start
+            bs, es = self.to_wm(b), self.to_wm(e)
+            if es > bs:
+                blocks.append((bs, es))
+        return blocks

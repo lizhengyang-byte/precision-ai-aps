@@ -1,0 +1,238 @@
+// 与后端 app/models.py / services.py 返回结构对应的前端类型（宽松建模，复杂指标用 any 兜底）
+
+export interface User {
+  username: string
+  full_name: string
+  role: string // admin / planner / operator / viewer
+  active: boolean
+  must_change_password: boolean
+  last_login: string | null
+}
+
+export interface Machine {
+  code: string
+  name: string
+  machine_type: string
+  axis_type: string
+  workshop: string
+  brand: string
+  model: string
+  travel: string
+  accuracy: string
+  precision_grade: number
+  status: string
+  efficiency: number
+  capabilities: Record<string, number>
+}
+
+export interface Worker {
+  code: string
+  name: string
+  level: number
+  skills: Record<string, number>
+  workshop: string
+  shift_group: string
+  machines_per_person: number
+  active: boolean
+  shift?: string
+}
+
+export interface Routing {
+  seq: number
+  name: string
+  process_type: string
+  std_minutes: number
+  setup_minutes: number
+  first_article_minutes: number
+  required_level: number
+  machine_type: string
+  min_precision: number
+  is_outsourced: boolean
+}
+
+export interface Product {
+  code: string
+  name: string
+  material: string
+  tolerance_um: number
+  family: string
+  drawing_no: string
+  routings: Routing[]
+}
+
+export interface Order {
+  id: number
+  code: string
+  production_no: string
+  customer_order_no: string
+  product_code: string
+  product_name: string
+  part_no: string
+  drawing_no: string
+  qty: number
+  due_date: string
+  planned_due_date: string | null
+  material_ready_at: string | null
+  priority: number
+  customer: string
+  status: string
+  wip_status: string
+  release_at: string
+}
+
+export interface Master {
+  machines: Machine[]
+  workers: Worker[]
+  products: Product[]
+  orders: Order[]
+}
+
+export interface Assignment {
+  id: number
+  task_key: string
+  production_no: string
+  order_code: string
+  product_code: string
+  seq: number
+  op_name: string
+  process_type: string
+  machine_code: string
+  operator_code: string
+  start: string
+  end: string
+  quantity: number
+  priority: number
+  status: string // planned / doing / done
+  frozen: boolean
+  good_qty: number
+  scrap_qty: number
+  actual_minutes: number
+  actual_start: string | null
+  actual_end: string | null
+}
+
+export interface Kpis {
+  orders_total: number
+  orders_on_time: number
+  orders_late: number
+  on_time_rate: number
+  avg_tardiness_min: number
+  max_tardiness_min: number
+  makespan_min: number
+  makespan_hours: number
+  makespan_calendar_hours?: number
+  scheduled_tasks: number
+  total_tasks: number
+  utilization: Record<string, number>
+  operator_utilization: Record<string, number>
+  bottleneck: { code: string; utilization: number }
+  plan_start?: string
+  plan_end?: string
+  [k: string]: any
+}
+
+export interface VersionMeta {
+  id: number
+  created_at: string
+  strategy: string
+  solver: string
+  status: string
+  solve_seconds: number
+  horizon_start: string
+  metrics: { kpis: Kpis; orders: any[]; tardy_orders: any[]; warnings: string[]; [k: string]: any }
+  objective: Record<string, any>
+  note: string
+  parent_id: number | null
+}
+
+export interface Progress {
+  tasks_total: number
+  tasks_done: number
+  tasks_doing: number
+  progress_rate: number
+  good_qty: number
+  scrap_qty: number
+  scrap_rate: number
+}
+
+export interface CurrentSchedule {
+  version: VersionMeta
+  assignments: Assignment[]
+  progress: Progress
+}
+
+export interface Advice {
+  strategy: string
+  label: string
+  description: string
+  weights: Record<string, number>
+  confidence: number
+  rationale: string
+  factors: { name: string; value: string; score: number; reading: string }[]
+  preview: Record<string, any>
+  alternatives: { strategy: string; label: string; when: string }[]
+  current?: { strategy: string; kpis: Kpis }
+  llm_enabled: boolean
+}
+
+export interface RadarRisk {
+  order_id: number
+  order_code: string
+  product?: string
+  qty?: number
+  due?: string
+  planned_due?: string
+  planned_end?: string
+  slack_days?: number
+  slack_planned_days?: number
+  level: string // 高 / 中 / 低
+  warn_level?: string // 红 / 黄 / 橙 / —
+  reason: string
+  dominant_resource?: string
+  dominant_minutes?: number
+}
+
+export interface Radar {
+  risks: RadarRisk[]
+  bottleneck: { code: string; utilization: number; queue_hours: number; level: string }[]
+  skill_gaps: { process_type: string; order_code: string; note: string }[]
+  suggestions: string[]
+}
+
+export interface WarningItem {
+  production_no: string
+  customer_order_no: string
+  product: string
+  qty: number
+  due: string
+  planned_due: string | null
+  days_left: number
+  priority: number
+  customer: string
+  reason: string
+}
+
+export interface Warnings {
+  generated_at: string
+  red: WarningItem[]
+  yellow: WarningItem[]
+  orange: WarningItem[]
+  summary: { red: number; yellow: number; orange: number }
+}
+
+export interface Feasibility {
+  generated_at: string
+  horizon_days: number
+  orders: {
+    production_no: string
+    product: string
+    qty: number
+    due: string
+    planned_due: string | null
+    theoretical_finish: string
+    slack_minutes: number
+    feasible: boolean
+  }[]
+  summary: { orders_total: number; feasible: number; infeasible: number; on_time_rate: number }
+  load_heatmap: { process_type: string; label: string; utilization: number; level: string }[]
+}

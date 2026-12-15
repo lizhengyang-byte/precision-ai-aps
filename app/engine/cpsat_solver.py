@@ -1,13 +1,14 @@
 """CP-SAT 有限产能排产模型（OR-Tools）。
 
-决策变量：每道工序的开工时间，以及“设备-人员”配对选择（可选区间）。
+决策变量：每道工序的开工时间，以及「设备-人员」配对选择（可选区间）。
 约束：
   1. 每道工序必须且只能选择一组满足设备能力/人员技能的组合；
-  2. 同一设备、同一人员同一时刻只能执行一道工序（NoOverlap）；
-  3. 同一订单的工序严格按工艺路线先后执行；
-  4. 设备故障、人员请假等以不可用区间参与 NoOverlap；
-  5. 已开工工序冻结，不参与重排。
-目标：加权拖期 + 流程时间 + 完工跨度，权重由 AI 策略推荐给出。
+  2. 同一设备同一时刻只能执行一道工序（NoOverlap）；
+  3. 同一人员同一时刻看管台数 <= 看管比 machines_per_person（AddCumulative，一人多机）；
+  4. 同一订单的工序严格按工艺路线先后执行；
+  5. 设备故障、保养、人员请假/无人窗口等以不可用区间参与资源约束；
+  6. 已开工/冻结工序以固定区间占用资源，不参与重排。
+目标：加权拖期 + 完工跨度 + 流程时间 + 设备补位罚项 + 最小扰动罚项，权重由策略给出。
 """
 
 from __future__ import annotations
@@ -22,7 +23,7 @@ except Exception:  # pragma: no cover
 
 from .model import Problem
 
-DEFAULT_WEIGHTS = {"tardiness": 100, "flow": 1, "makespan": 2}
+DEFAULT_WEIGHTS = {"tardiness": 100, "flow": 1, "makespan": 2, "penalty": 8}
 
 
 def cpsat_available() -> bool:
@@ -48,7 +49,7 @@ def solve_cpsat(problem: Problem, weights: dict | None = None, time_limit: float
         operator_intervals[fixed.operator_id].append(iv)
 
     starts, ends = {}, {}
-    choice_vars = {}
+    choice_vars: dict[tuple[str, int, int]] = {}
     fixed_keys = {f.key for f in problem.fixed}
     for task in problem.tasks:
         if not task.pairs or task.key in fixed_keys:
@@ -89,27 +90,35 @@ def solve_cpsat(problem: Problem, weights: dict | None = None, time_limit: float
         for prev, cur in zip(items, items[1:]):
             model.Add(starts[cur.key] >= ends[prev.key])
 
-    # 设备 / 人员不可用区间
+    # 设备不可用区间（故障/保养）
     for mid, center in problem.machines.items():
         for idx, (begin, end) in enumerate(center.blocks):
             if end > begin:
                 machine_intervals[mid].append(
                     model.NewFixedSizeIntervalVar(int(begin), int(end - begin), f"blk_m{mid}_{idx}")
                 )
+    # 人员不可用区间（请假/无人窗口）
     for oid, operator in problem.operators.items():
         for idx, (begin, end) in enumerate(operator.blocks):
             if end > begin:
                 operator_intervals[oid].append(
                     model.NewFixedSizeIntervalVar(int(begin), int(end - begin), f"blk_o{oid}_{idx}")
                 )
+
+    # 设备：NoOverlap（每台同时只干一件）
     for mid, intervals in machine_intervals.items():
         if intervals:
             model.AddNoOverlap(intervals)
+    # 人员：一人多机看管比（同一人同时看管台数 <= machines_per_person）
     for oid, intervals in operator_intervals.items():
         if intervals:
-            model.AddNoOverlap(intervals)
+            cap = max(1, int(problem.operators[oid].machines_per_person))
+            if cap <= 1:
+                model.AddNoOverlap(intervals)
+            else:
+                model.AddCumulative(intervals, [1] * len(intervals), cap)
 
-    # 拖期
+    # 拖期（按客户要求交期）
     tardiness_vars = []
     for oid, items in by_order.items():
         last = items[-1]
@@ -139,6 +148,21 @@ def solve_cpsat(problem: Problem, weights: dict | None = None, time_limit: float
     objective_terms = [weights["tardiness"] * w * late for late, w in tardiness_vars]
     objective_terms.append(weights["makespan"] * makespan)
     objective_terms.extend(weights["flow"] * s for s in starts.values())
+    # 设备补位罚项：优先等级越高（补位/紧急）代价越大
+    task_by_key = {t.key: t for t in problem.tasks}
+    for (key, mid, _wid), present in choice_vars.items():
+        penalty = task_by_key[key].machine_penalty.get(mid, 0)
+        if penalty:
+            objective_terms.append(weights["penalty"] * penalty * present)
+    # 最小扰动罚项：偏离上一版计划的工序计移动成本
+    for task in problem.tasks:
+        if task.key in starts and task.disturbance_weight > 0 and task.prev_start is not None:
+            moved = model.NewBoolVar(f"mv_{task.key}")
+            prev = int(task.prev_start)
+            model.Add(starts[task.key] - prev <= horizon * moved)
+            model.Add(prev - starts[task.key] <= horizon * moved)
+            objective_terms.append(task.disturbance_weight * moved)
+
     model.Minimize(sum(objective_terms))
 
     solver = cp_model.CpSolver()

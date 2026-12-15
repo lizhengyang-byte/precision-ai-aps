@@ -1,4 +1,4 @@
-.PHONY: install lint test run demo prod logs
+.PHONY: install lint test run demo prod logs fe-install fe-dev fe-build
 
 install:
 	pip install -r requirements.txt -r requirements-dev.txt
@@ -20,3 +20,13 @@ prod:
 
 logs:
 	docker compose logs -f api
+
+# ---- 前端 ----
+fe-install:
+	cd frontend && npm install
+
+fe-dev:
+	cd frontend && npm run dev
+
+fe-build:
+	cd frontend && npm run build

@@ -7,3 +7,5 @@ data/*.db-journal
 .pytest_cache/
 docs/images/*.tmp
 .DS_Store
+frontend/node_modules/
+frontend/dist/

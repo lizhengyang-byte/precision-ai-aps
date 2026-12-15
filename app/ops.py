@@ -131,6 +131,7 @@ def rollback(db: Session, version_id: int, user: User, note: str = "", ip: str =
             models.Assignment(
                 version_id=clone.id,
                 order_id=a.order_id,
+                production_no=a.production_no,
                 task_key=a.task_key,
                 seq=a.seq,
                 op_name=a.op_name,
@@ -147,8 +148,12 @@ def rollback(db: Session, version_id: int, user: User, note: str = "", ip: str =
                 priority=a.priority,
                 status=a.status,
                 frozen=True,
+                first_article_minutes=a.first_article_minutes,
                 good_qty=a.good_qty,
                 scrap_qty=a.scrap_qty,
+                actual_start=a.actual_start,
+                actual_end=a.actual_end,
+                actual_minutes=a.actual_minutes,
             )
         )
     clone.metrics = target.metrics
