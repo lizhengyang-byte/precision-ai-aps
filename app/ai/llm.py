@@ -1,35 +1,58 @@
-"""AI 决策层之四：可选的大模型增强（OpenAI 兼容接口）。"""
+"""AI 决策层之四：大模型增强（OpenAI 兼容接口 + 工具调用）。
 
+连接参数由 config_store 管理（配置页 / CLI 写入 data/ai_config.json），
+未配置时回退到环境变量 LLM_BASE_URL / LLM_API_KEY / LLM_MODEL。
+"""
 from __future__ import annotations
 
 import json
-import os
 
 import httpx
 
-BASE_URL = os.getenv("LLM_BASE_URL", "https://api.deepseek.com")
-API_KEY = os.getenv("LLM_API_KEY", "")
-MODEL = os.getenv("LLM_MODEL", "deepseek-chat")
+from .config_store import resolve_llm
 
 
 def available() -> bool:
-    return bool(API_KEY)
+    return bool(resolve_llm()["api_key"])
 
 
-def chat(messages: list[dict], temperature: float = 0.2, timeout: float = 20.0) -> str | None:
+def _post(messages: list[dict], tools: list[dict] | None = None,
+          temperature: float | None = None, timeout: float | None = None) -> dict:
+    s = resolve_llm()
+    payload: dict = {
+        "model": s["model"],
+        "messages": messages,
+        "temperature": s["temperature"] if temperature is None else temperature,
+    }
+    if tools:
+        payload["tools"] = tools
+    resp = httpx.post(
+        f"{s['base_url'].rstrip('/')}/chat/completions",
+        headers={"Authorization": f"Bearer {s['api_key']}", "Content-Type": "application/json"},
+        json=payload,
+        timeout=s["timeout"] if timeout is None else timeout,
+    )
+    resp.raise_for_status()
+    return resp.json()
+
+
+def chat_raw(messages: list[dict], tools: list[dict] | None = None,
+             temperature: float | None = None, timeout: float | None = None) -> dict | None:
+    """返回完整 assistant 消息（含 content / tool_calls），失败返回 None。"""
     if not available():
         return None
     try:
-        resp = httpx.post(
-            f"{BASE_URL.rstrip('/')}/chat/completions",
-            headers={"Authorization": f"Bearer {API_KEY}", "Content-Type": "application/json"},
-            json={"model": MODEL, "messages": messages, "temperature": temperature},
-            timeout=timeout,
-        )
-        resp.raise_for_status()
-        return resp.json()["choices"][0]["message"]["content"].strip()
+        data = _post(messages, tools=tools, temperature=temperature, timeout=timeout)
+        return data["choices"][0]["message"]
     except Exception:
         return None
+
+
+def chat(messages: list[dict], temperature: float = 0.2, timeout: float = 20.0) -> str | None:
+    msg = chat_raw(messages, temperature=temperature, timeout=timeout)
+    if msg is None:
+        return None
+    return (msg.get("content") or "").strip() or None
 
 
 def narrate(payload: dict, question: str) -> str | None:

@@ -48,16 +48,19 @@ cd frontend && npm run build  # 构建产物输出到 ../app/static，由 FastAP
 app/main.py         FastAPI 入口：lifespan(建库/建管理员/灌数/启动排产)、鉴权装配、可观测性中间件、静态看板挂载
 app/api/routes.py   排产/主数据/报工/AI/可行性/预警/Excel 导入导出接口（挂 router 时统一加 auth_guard）
 app/api/pro.py      鉴权、账号、计划审批发布、派工/OEE/产能/审计接口
+app/api/agent.py    AI 配置读写、连接测试、智能体运行接口（/api/ai/*）
 app/security.py     口令(PBKDF2) + JWT(HS256) + 角色依赖，无第三方鉴权库
 app/ops.py          不参与求解的生产能力：审计、计划状态机、回滚、派工、OEE、产能
 app/services.py     业务服务层：把 DB 主数据翻译成排产 Problem（能力匹配/看管比/双日历/三段冻结），执行求解并落库版本
 app/feasibility.py  第 1 级：交期可行性测算（无限产能，秒级负荷热力图与理论完工日）
 app/excel_io.py     Excel 导入/导出（唯一数据交换格式）+ 生产编号生成
 app/engine/         求解引擎：纯领域模型，不 import 数据库/Web 层（可单独单测）
-app/ai/             AI 决策层：策略推荐/风险雷达与三级预警/指令解析/LLM（确定性规则优先）
+app/ai/             AI 决策层：策略推荐/风险雷达与三级预警/指令解析/LLM（确定性规则优先）；config_store 持久化 LLM/工具/opencode 配置
+app/agent/          数智员工：工具注册表(tools)/智能体循环(loop)/MCP 桥接(mcp_server)/opencode 生成(opencode_gen)
 app/models.py       核心业务表（产品/工艺/设备/人员/订单/版本/报工/事件）
 app/models_ext.py   生产化扩展表（账号/审计/审批）
 app/seed.py         演示车间数据（对齐一木乐业：34 台设备 / 32 名人员 / 真实编号）
+app/cli.py          数智员工 CLI 控制系统（click，python -m app.cli，直接驱动排产内核）
 app/static/         前端构建产物（由 frontend/ 生成，FastAPI 挂载在 / 与 /static）
 ```
 
@@ -80,6 +83,17 @@ v2 关键语义（对齐一木乐业真实车间）：
 - `src/components/`：`GanttChart`（ECharts custom 系列甘特，可点击报工）、`RiskRadar`、`StrategyPanel`、`AiChat`、`ReportModal`（报工即采工时）、`Pill`。
 - 主题 token 在 `uno.config.ts`（颜色）+ `src/styles.css`（CSS 变量），暗色工业风。
 - 开发：`cd frontend && npm run dev`（Vite 代理 `/api` 到 :8000）。改后端数据结构时同步更新 `src/types.ts`。
+
+## 数智员工（AI Agent / CLI / opencode）
+
+三层能力共用同一份工具注册表 `app/agent/tools.py`（15 个工具：排产/主数据/交期/三级预警/风险雷达/KPI/报工/事件/产能/OEE/派工/策略），工具名与 JSON Schema 单一事实源：
+
+- **本地智能体循环** `app/agent/loop.py`：OpenAI 工具调用协议（`tool_calls`），配好 LLM API Key 即用、无需 opencode；LLM 未配置时确定性回退。
+- **CLI** `python -m app.cli`（click，已随 uvicorn 安装）：`solve/master/feasibility/warnings/radar/kpi/schedule/versions/diff/report/event/capacity/oee/dispatch/advice` + `config get|set|test` + `agent ask|opencode|export-opencode|tools`。直接驱动排产内核，不起 Web 服务。
+- **opencode 落地**：`app/agent/mcp_server.py` 用 mcp 2.x 低层 API（`Server(on_list_tools=, on_call_tool=)`）把工具暴露为 stdio MCP；`app/agent/opencode_gen.py` 生成 `opencode.json`（V1 格式：`provider` @ai-sdk/openai-compatible + `permission` 收紧 + `mcp.aps` 本地 stdio）与 `AGENTS.md`。`python -m app.cli agent opencode "…"` 一键运行（内部 `opencode run --auto`）。
+- **配置页** `/ai`（仅 admin）：LLM(base_url/api_key/model/温度/超时)、工具开关、opencode，含测试连接/试运行/生成 opencode.json。配置持久化 `data/ai_config.json`（gitignore），密钥读取打码、写入仅 admin。
+
+注意：opencode 本机为 1.x（V1 配置格式 `provider`/`permission`）；升级到 opencode2 需改用 V2（`providers`/`permissions`）格式。`mcp>=2.0`（FastMCP 已更名 MCPServer，本桥接用低层 Server 回调避开版本差异）。`config_store` 优先级：环境变量 `LLM_*` → `ai_config.json` → 默认值。
 
 ## 时间坐标系（理解排产的关键）
 

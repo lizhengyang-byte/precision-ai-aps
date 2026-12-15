@@ -74,4 +74,11 @@ export const api = {
   createUser: (username: string, password: string, full_name: string, role: string) =>
     http.post('/api/users', { username, password, full_name, role }),
   audits: (limit = 50) => http.get('/api/audits', { params: { limit } }),
+
+  aiConfig: () => http.get('/api/ai/config'),
+  saveAiConfig: (cfg: Record<string, any>) => http.put('/api/ai/config', cfg),
+  testAiConfig: (message?: string) => http.post('/api/ai/config/test', { message }),
+  agentTools: () => http.get('/api/ai/tools'),
+  agentRun: (message: string, history: any[] = []) => http.post('/api/ai/run', { message, history }),
+  agentOpencodeExport: () => http.post('/api/ai/opencode/export'),
 }

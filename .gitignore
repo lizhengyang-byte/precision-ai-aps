@@ -3,6 +3,8 @@ __pycache__/
 *.pyc
 data/*.db
 data/*.db-journal
+data/ai_config.json
+data/ai_config.json.tmp
 .env
 .pytest_cache/
 docs/images/*.tmp

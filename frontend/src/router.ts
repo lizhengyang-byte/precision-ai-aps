@@ -9,6 +9,7 @@ export const router = createRouter({
     { path: '/dispatch', name: 'dispatch', component: () => import('./views/DispatchView.vue'), meta: { requiresAuth: true } },
     { path: '/kiosk', name: 'kiosk', component: () => import('./views/KioskView.vue'), meta: { requiresAuth: true } },
     { path: '/admin', name: 'admin', component: () => import('./views/AdminView.vue'), meta: { requiresAuth: true, roles: ['admin', 'planner'] } },
+    { path: '/ai', name: 'ai', component: () => import('./views/AiConfigView.vue'), meta: { requiresAuth: true, roles: ['admin'] } },
     { path: '/:pathMatch(.*)*', redirect: '/' },
   ],
 })

@@ -20,6 +20,7 @@ const nav = computed(() => {
     { name: 'dispatch', label: '派工 · OEE', icon: 'clipboard' },
     { name: 'kiosk', label: '车间电子屏', icon: 'screen' },
   ]
+  if (auth.isAdmin) items.push({ name: 'ai', label: 'AI 数智员工', icon: 'cpu' })
   if (auth.canPlan) items.push({ name: 'admin', label: '账号与审批', icon: 'shield' })
   return items
 })
@@ -29,6 +30,7 @@ const titles: Record<string, string> = {
   dispatch: '派工 · OEE',
   kiosk: '车间电子屏',
   admin: '账号与审批',
+  ai: 'AI 数智员工',
 }
 
 function go(name: string) {
@@ -91,6 +93,10 @@ const planPill = computed(() => {
             </g>
             <g v-else-if="item.icon === 'screen'" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
               <rect x="3" y="4.5" width="18" height="12" rx="2" /><path d="M8 20h8M12 16.5V20" />
+            </g>
+            <g v-else-if="item.icon === 'cpu'" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="6.5" y="6.5" width="11" height="11" rx="2" /><rect x="10" y="10" width="4" height="4" />
+              <path d="M12 3.5v3M12 17.5v3M3.5 12h3M17.5 12h3M8.5 3.5v1.5M15.5 3.5v1.5M8.5 19v1.5M15.5 19v1.5" />
             </g>
             <g v-else fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
               <path d="M12 3l7 3v5c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z" /><path d="M9.5 12l1.8 1.8 3.4-3.6" />

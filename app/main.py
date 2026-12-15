@@ -15,6 +15,7 @@ from fastapi.responses import JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import models, security, services
+from .api import agent as agent_api
 from .api import pro
 from .api.routes import router
 from .config import APP_NAME, APP_VERSION
@@ -117,5 +118,6 @@ def metrics():
 
 app.include_router(router, dependencies=[Depends(security.auth_guard)])
 app.include_router(pro.router)
+app.include_router(agent_api.router)
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static-assets")
 app.mount("/", StaticFiles(directory=STATIC_DIR, html=True), name="static")

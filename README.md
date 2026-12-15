@@ -34,6 +34,7 @@
 - **进度管控看板**：设备甘特图（按车间/轴型分组）、订单双口径交期、报工、良品/报废、任务完成率，全部来自同一份排产版本。
 - **工位报工与电子屏**：点击工序条报工（良品/报废/实际工时），车间电子屏 30 秒自动刷新。
 - **Excel 导入导出**：在制订单唯一交换格式，含生产编号自动生成与必填/枚举/日期校验。
+- **数智员工（AI Agent）**：本地智能体循环（OpenAI 工具调用，自动排产/产能/预警/报工）、开源 opencode 作为 agent 落地载体、CLI 控制系统、前端配置页（LLM 密钥/模型/工具开关一键配置）。
 - **计划治理**：任何重排都先落“草稿”，经提交、审批后才能发布到车间；发布旧版本自动归档，回滚以克隆新版本实现，历史不可篡改。
 - **账号与权限**：admin / planner / operator / viewer 四类角色，PBKDF2 口令散列 + JWT，登录失败锁定，全部写操作落审计表。
 
@@ -139,7 +140,29 @@ min  100 · Σ_o w_o · T_o   +   2 · C_max   +   Σ_i s_i
 
 大模型是**增强项而非依赖项**：不配置 `LLM_API_KEY` 时，全部结论由确定性规则给出；配置后仅用于把结构化结论改写成更自然的车间语言，不参与约束求解。
 
-## 7. 接口
+## 7. 数智员工（AI Agent · CLI · opencode）
+
+在排产内核之上封装了一个可自动「排班排产、控制产能、优化生产链路」的数智员工，三层能力共用同一份**工具注册表**（`app/agent/tools.py`，15 个工具：排产/主数据/交期/三级预警/风险雷达/KPI/报工/事件/产能/OEE/派工/策略）：
+
+- **本地智能体循环**（`app/agent/loop.py`）：OpenAI 工具调用协议，配好 `LLM_API_KEY` 即可用，不依赖 opencode。LLM 通过 `tool_calls` 选工具，循环执行并回填结果，最终给出中文结论。
+- **CLI 控制系统**（`python -m app.cli`）：终端直接驱动排产内核，无需起 Web 服务。`solve` / `master` / `feasibility` / `warnings` / `radar` / `kpi` / `schedule` / `versions` / `diff` / `report` / `event` / `capacity` / `oee` / `dispatch` / `advice`，以及 `config get/set/test`、`agent ask` / `agent opencode` / `agent export-opencode` / `agent tools`。
+- **opencode 落地**（`app/agent/mcp_server.py` + `opencode.json` + `AGENTS.md`）：把同一套工具以 MCP（Model Context Protocol）暴露给开源 opencode（本地 stdio），`opencode.json` 用 `@ai-sdk/openai-compatible` 接任意 OpenAI 兼容大模型，`permission` 收紧为只读 + 排产工具。运行 `opencode run --auto "帮我排一次产"`（需先设 `APS_LLM_API_KEY` 等环境变量）。
+- **前端配置页**（`/ai`，仅 admin）：一键配置 LLM（base_url / api_key / 模型 / 温度 / 超时）、工具开关、opencode，含「测试连接」「试运行」「生成 opencode.json」。
+
+```bash
+# CLI 快速上手
+python -m app.cli init                       # 灌入演示数据
+python -m app.cli solve --strategy auto      # 排产
+python -m app.cli warnings                   # 三级预警
+python -m app.cli config set --api-key sk-xxx --model deepseek-chat
+python -m app.cli config test                # 测连通
+python -m app.cli agent ask "现在最该担心哪张订单？"
+python -m app.cli agent opencode "帮我排一次产"   # 交给 opencode
+```
+
+> 配置持久化在 `data/ai_config.json`（gitignore）；API Key 读取时打码，写入仅 admin 角色。未配置密钥时，所有结论回退到确定性规则，与 LLM 解耦。
+
+## 8. 接口
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
@@ -159,6 +182,11 @@ min  100 · Σ_o w_o · T_o   +   2 · C_max   +   Σ_i s_i
 | GET | `/api/kpi` | 交期、拖期、利用率、进度 |
 | GET | `/api/ai/advice` | AI 策略建议 |
 | GET | `/api/ai/radar` | 交付风险雷达 |
+| GET/PUT | `/api/ai/config` | 数智员工配置（LLM 密钥/模型/工具开关，密钥打码） |
+| POST | `/api/ai/config/test` | 测试 LLM 连通性 |
+| GET | `/api/ai/tools` | 数智员工工具列表 |
+| POST | `/api/ai/run` | 运行本地智能体（OpenAI 工具调用） |
+| POST | `/api/ai/opencode/export` | 生成 opencode.json + AGENTS.md |
 | POST | `/api/ai/chat` | 自然语言调度指令 |
 | POST | `/api/auth/login` | 登录换取 JWT（失败 5 次锁定 60 秒） |
 | GET | `/api/auth/me` | 当前账号信息 |
@@ -179,7 +207,7 @@ curl -X POST localhost:8000/api/ai/chat -H 'Content-Type: application/json' \
   -d '{"message":"CNC-M03 故障停机 4 小时，重新排产"}'
 ```
 
-## 8. 目录结构
+## 9. 目录结构
 
 ```
 precision-ai-aps/
@@ -193,10 +221,13 @@ precision-ai-aps/
 │   ├── feasibility.py       # 交期可行性测算（无限产能）
 │   ├── excel_io.py          # Excel 导入/导出 + 生产编号生成
 │   ├── seed.py              # 一木乐业演示车间（34 台设备 / 32 人）
+│   ├── cli.py               # 数智员工 CLI 控制系统（python -m app.cli）
 │   ├── engine/              # 日历、领域模型、CP-SAT、启发式、指标
-│   ├── ai/                  # 策略推荐、风险雷达与三级预警、指令解析、LLM
+│   ├── ai/                  # 策略推荐、风险雷达与三级预警、指令解析、LLM、配置存储
+│   ├── agent/               # 数智员工：工具注册表/智能体循环/MCP 桥接/opencode 生成
 │   ├── api/routes.py        # 排产/主数据/报工/可行性/预警/Excel 接口
 │   ├── api/pro.py           # 鉴权、账号、计划治理、派工/OEE/审计接口
+│   ├── api/agent.py         # AI 配置读写、连接测试、智能体运行接口
 │   └── static/              # 前端构建产物（由 frontend/ 生成，FastAPI 托管）
 ├── frontend/                # Vue3 + Vite + Pinia + UnoCSS + ECharts 前端源码
 ├── docs/                    # 调研、现场流程、架构、AI 设计、部署
@@ -204,7 +235,7 @@ precision-ai-aps/
 └── tests/                   # 引擎/API/AI 测试
 ```
 
-## 9. 与同类开源项目的关系
+## 10. 与同类开源项目的关系
 
 截至 2026-11-27，GitHub 上与本题最接近的项目分为三类（完整对比见 [docs/01-开源调研.md](docs/01-开源调研.md)）：
 
@@ -214,14 +245,14 @@ precision-ai-aps/
 
 本项目的取舍：**不做全量 MES**，把资源集中在“可解释的智能排产与进度管控”这一层；复用 OR-Tools 的 CP-SAT 作为求解内核，把工程价值放在数据建模、AI 决策封装、动态重排与看板上。
 
-## 10. 落地路线
+## 11. 落地路线
 
 1. **主数据清洗**（1–2 周）：产品工艺路线、工时定额、设备精度等级、人员技能矩阵、班次与日历；
 2. **影子运行**（2–4 周）：系统排产，计划员人工排产，双轨对比拖期率与设备利用率；
 3. **切换与考核**（1 个月）：按期率、在制周期、换型次数、报工及时率纳入班组考核；
 4. **扩展**：对接 ERP 订单、MES 报工、设备数采（OEE/状态），把事件从“手工登记”升级为“自动触发”。
 
-## 11. 路线图
+## 12. 路线图
 
 - [x] 计划治理：提交—审批—发布—回滚 + 全量审计（v1.1）
 - [x] 派工单、OEE、7 天产能负荷、冻结窗口（v1.1）
@@ -234,6 +265,6 @@ precision-ai-aps/
 - [ ] 多车间/外协联合排产与多工厂产能协同
 - [ ] 与 ERPNext / 用友 / 金蝶订单与工单接口
 
-## 12. 许可
+## 13. 许可
 
 MIT License，见 [LICENSE](LICENSE)。

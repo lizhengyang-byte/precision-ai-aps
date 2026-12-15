@@ -236,3 +236,25 @@ export interface Feasibility {
   summary: { orders_total: number; feasible: number; infeasible: number; on_time_rate: number }
   load_heatmap: { process_type: string; label: string; utilization: number; level: string }[]
 }
+
+export interface AiConfig {
+  llm: {
+    base_url: string
+    api_key: string
+    model: string
+    temperature: number
+    timeout: number
+    api_key_set?: boolean
+  }
+  agent: { enabled: boolean; max_rounds: number; system_prompt: string }
+  opencode: { enabled: boolean; command: string }
+  tools: Record<string, boolean>
+}
+
+export interface AgentTool {
+  name: string
+  description: string
+  category: string
+  read_only: boolean
+  enabled: boolean
+}

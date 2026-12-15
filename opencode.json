@@ -1,0 +1,36 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "model": "aps/deepseek-chat",
+  "provider": {
+    "aps": {
+      "name": "APS LLM（由配置页/CLI 管理）",
+      "npm": "@ai-sdk/openai-compatible",
+      "options": {
+        "baseURL": "{env:APS_LLM_BASE_URL}",
+        "apiKey": "{env:APS_LLM_API_KEY}"
+      },
+      "models": {
+        "deepseek-chat": {
+          "name": "deepseek-chat"
+        }
+      }
+    }
+  },
+  "permission": {
+    "bash": "deny",
+    "edit": "deny",
+    "write": "deny",
+    "webfetch": "deny"
+  },
+  "mcp": {
+    "aps": {
+      "type": "local",
+      "command": [
+        "python",
+        "-m",
+        "app.agent.mcp_server"
+      ],
+      "enabled": true
+    }
+  }
+}

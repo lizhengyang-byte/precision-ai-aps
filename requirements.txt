@@ -5,3 +5,5 @@ psycopg[binary]>=3.1
 ortools>=9.10
 pydantic>=2.6
 openpyxl>=3.1
+click>=8.1
+mcp>=2.0
