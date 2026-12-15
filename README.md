@@ -53,6 +53,18 @@
 | 账号与审批 | 账号、角色、计划审批、审计流水 |
 | AI 配置页（/ai） | LLM 密钥/模型/工具开关/opencode 一键配置 |
 
+**界面截图**：
+
+| 登录页 | 排产看板 |
+|---|---|
+| ![登录页](docs/images/login.png) | ![排产看板](docs/images/dashboard.png) |
+| **派工 · OEE** | **车间电子屏** |
+| ![派工 · OEE](docs/images/dispatch.png) | ![车间电子屏](docs/images/kiosk.png) |
+| **数智员工对话侧边栏** | **账号与审批** |
+| ![数智员工对话侧边栏](docs/images/chat-sidebar.png) | ![账号与审批](docs/images/admin.png) |
+| **AI 配置页** |  |
+| ![AI 配置页](docs/images/ai-config.png) |  |
+
 ## 3. 系统架构
 
 ```mermaid
