@@ -13,6 +13,8 @@
 ![AI 排产甘特图](docs/images/gantt-demo.svg)
 
 > 📖 **文档导航**：[产品介绍书（图文详实）](docs/产品介绍书.md) · [推广书](docs/推广书.md) · [系统架构](docs/03-系统架构.md) · [AI 设计](docs/04-AI设计.md) · [部署与实施](docs/05-部署与实施.md) · [运维手册](docs/07-运维手册.md)
+>
+> 📄 **PDF 版**：[README](README.pdf) · [产品介绍书](docs/产品介绍书.pdf) · [推广书](docs/推广书.pdf)
 
 ## 1. 项目背景与现场问题
 
