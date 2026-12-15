@@ -88,10 +88,13 @@ v2 关键语义（对齐一木乐业真实车间）：
 
 三层能力共用同一份工具注册表 `app/agent/tools.py`（15 个工具：排产/主数据/交期/三级预警/风险雷达/KPI/报工/事件/产能/OEE/派工/策略），工具名与 JSON Schema 单一事实源：
 
-- **本地智能体循环** `app/agent/loop.py`：OpenAI 工具调用协议（`tool_calls`），配好 LLM API Key 即用、无需 opencode；LLM 未配置时确定性回退。
+- **前端对话侧边栏** `frontend/src/components/ChatSidebar.vue`（全局可开合，kiosk 下隐藏）：右下角悬浮按钮点开即聊，下达「排产/查交期/报工/登记异常」指令组织生产，多轮 `session_id` 连续。后端 `POST /api/ai/agent/chat`（`app/api/agent.py`），由 opencode 驱动（**替代原生智能体循环**）。
+- **opencode 落地**：`app/agent/opencode_client.py` 以子进程 `opencode run --auto --format json [--session id]` 驱动 opencode，解析 NDJSON（`type=text` 取 `part.text`、`type=error` 取错误、每条带 `sessionID`），注入 `APS_LLM_*` 环境变量；`app/agent/mcp_server.py` 用 mcp 2.x 低层 API（`Server(on_list_tools=, on_call_tool=)`）把工具暴露为 stdio MCP；`app/agent/opencode_gen.py` 生成 `opencode.json`（V1 格式：`provider` @ai-sdk/openai-compatible + `permission` 收紧 + `mcp.aps` 本地 stdio）与 `AGENTS.md`。
+- **本地智能体循环**（兜底）`app/agent/loop.py`：OpenAI 工具调用协议（`tool_calls`），`POST /api/ai/run`，配好 LLM API Key 即用、无需 opencode；opencode 不可用时的回退路径。
 - **CLI** `python -m app.cli`（click，已随 uvicorn 安装）：`solve/master/feasibility/warnings/radar/kpi/schedule/versions/diff/report/event/capacity/oee/dispatch/advice` + `config get|set|test` + `agent ask|opencode|export-opencode|tools`。直接驱动排产内核，不起 Web 服务。
-- **opencode 落地**：`app/agent/mcp_server.py` 用 mcp 2.x 低层 API（`Server(on_list_tools=, on_call_tool=)`）把工具暴露为 stdio MCP；`app/agent/opencode_gen.py` 生成 `opencode.json`（V1 格式：`provider` @ai-sdk/openai-compatible + `permission` 收紧 + `mcp.aps` 本地 stdio）与 `AGENTS.md`。`python -m app.cli agent opencode "…"` 一键运行（内部 `opencode run --auto`）。
 - **配置页** `/ai`（仅 admin）：LLM(base_url/api_key/model/温度/超时)、工具开关、opencode，含测试连接/试运行/生成 opencode.json。配置持久化 `data/ai_config.json`（gitignore），密钥读取打码、写入仅 admin。
+
+注意：`routes.py` 的 `POST /api/ai/chat` 是**确定性自然语言调度**（`nlu.parse_instruction`），与 opencode 对话端点 `POST /api/ai/agent/chat` 是两个不同接口，勿混淆。
 
 注意：opencode 本机为 1.x（V1 配置格式 `provider`/`permission`）；升级到 opencode2 需改用 V2（`providers`/`permissions`）格式。`mcp>=2.0`（FastMCP 已更名 MCPServer，本桥接用低层 Server 回调避开版本差异）。`config_store` 优先级：环境变量 `LLM_*` → `ai_config.json` → 默认值。
 

@@ -39,3 +39,11 @@ def test_ai_config_endpoints(client):
 def test_ai_config_write_requires_admin(operator_client):
     r = operator_client.put("/api/ai/config", json={"agent": {"max_rounds": 3}})
     assert r.status_code == 403
+
+
+def test_ai_agent_chat_endpoint(client):
+    """opencode 对话端点：未安装 opencode 时应优雅降级为 200 + ok=False。"""
+    r = client.post("/api/ai/agent/chat", json={"message": "现在最该担心哪张订单？"})
+    assert r.status_code == 200
+    body = r.json()
+    assert "reply" in body and "ok" in body and "session_id" in body

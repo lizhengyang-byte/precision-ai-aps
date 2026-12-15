@@ -34,7 +34,7 @@
 - **进度管控看板**：设备甘特图（按车间/轴型分组）、订单双口径交期、报工、良品/报废、任务完成率，全部来自同一份排产版本。
 - **工位报工与电子屏**：点击工序条报工（良品/报废/实际工时），车间电子屏 30 秒自动刷新。
 - **Excel 导入导出**：在制订单唯一交换格式，含生产编号自动生成与必填/枚举/日期校验。
-- **数智员工（AI Agent）**：本地智能体循环（OpenAI 工具调用，自动排产/产能/预警/报工）、开源 opencode 作为 agent 落地载体、CLI 控制系统、前端配置页（LLM 密钥/模型/工具开关一键配置）。
+- **数智员工（AI Agent）**：全局可开合的对话侧边栏（下达指令组织生产）、opencode 作为对话引擎（替代原生智能体循环）、本地智能体循环兜底、CLI 控制系统、前端配置页（LLM 密钥/模型/工具开关一键配置）。
 - **计划治理**：任何重排都先落“草稿”，经提交、审批后才能发布到车间；发布旧版本自动归档，回滚以克隆新版本实现，历史不可篡改。
 - **账号与权限**：admin / planner / operator / viewer 四类角色，PBKDF2 口令散列 + JWT，登录失败锁定，全部写操作落审计表。
 
@@ -144,9 +144,10 @@ min  100 · Σ_o w_o · T_o   +   2 · C_max   +   Σ_i s_i
 
 在排产内核之上封装了一个可自动「排班排产、控制产能、优化生产链路」的数智员工，三层能力共用同一份**工具注册表**（`app/agent/tools.py`，15 个工具：排产/主数据/交期/三级预警/风险雷达/KPI/报工/事件/产能/OEE/派工/策略）：
 
-- **本地智能体循环**（`app/agent/loop.py`）：OpenAI 工具调用协议，配好 `LLM_API_KEY` 即可用，不依赖 opencode。LLM 通过 `tool_calls` 选工具，循环执行并回填结果，最终给出中文结论。
+- **前端对话侧边栏**（`ChatSidebar.vue`，全局可开合）：右下角「数智员工」悬浮按钮点开即聊，直接下达「排产 / 查交期 / 报工 / 登记异常」等指令组织生产；多轮会话连续（`session_id`），车间电子屏（kiosk）下自动隐藏。后端走 `POST /api/ai/agent/chat`，由 opencode 驱动。
+- **opencode 落地**（`app/agent/opencode_client.py` + `mcp_server.py` + `opencode.json` + `AGENTS.md`）：opencode 以子进程方式运行，作为数智员工对话引擎（**替代原生智能体循环**），并把同一套工具以 MCP（Model Context Protocol）暴露给 opencode（本地 stdio）。`opencode.json` 用 `@ai-sdk/openai-compatible` 接任意 OpenAI 兼容大模型，`permission` 收紧为只读 + 排产工具。
+- **本地智能体循环**（`app/agent/loop.py`，兜底）：OpenAI 工具调用协议，`POST /api/ai/run`，配好 `LLM_API_KEY` 即可用、不依赖 opencode；opencode 不可用时的回退路径。
 - **CLI 控制系统**（`python -m app.cli`）：终端直接驱动排产内核，无需起 Web 服务。`solve` / `master` / `feasibility` / `warnings` / `radar` / `kpi` / `schedule` / `versions` / `diff` / `report` / `event` / `capacity` / `oee` / `dispatch` / `advice`，以及 `config get/set/test`、`agent ask` / `agent opencode` / `agent export-opencode` / `agent tools`。
-- **opencode 落地**（`app/agent/mcp_server.py` + `opencode.json` + `AGENTS.md`）：把同一套工具以 MCP（Model Context Protocol）暴露给开源 opencode（本地 stdio），`opencode.json` 用 `@ai-sdk/openai-compatible` 接任意 OpenAI 兼容大模型，`permission` 收紧为只读 + 排产工具。运行 `opencode run --auto "帮我排一次产"`（需先设 `APS_LLM_API_KEY` 等环境变量）。
 - **前端配置页**（`/ai`，仅 admin）：一键配置 LLM（base_url / api_key / 模型 / 温度 / 超时）、工具开关、opencode，含「测试连接」「试运行」「生成 opencode.json」。
 
 ```bash
@@ -185,9 +186,10 @@ python -m app.cli agent opencode "帮我排一次产"   # 交给 opencode
 | GET/PUT | `/api/ai/config` | 数智员工配置（LLM 密钥/模型/工具开关，密钥打码） |
 | POST | `/api/ai/config/test` | 测试 LLM 连通性 |
 | GET | `/api/ai/tools` | 数智员工工具列表 |
-| POST | `/api/ai/run` | 运行本地智能体（OpenAI 工具调用） |
+| POST | `/api/ai/run` | 运行本地智能体（OpenAI 工具调用，兜底） |
+| POST | `/api/ai/agent/chat` | 数智员工对话（opencode，多轮 `session_id` 连续） |
 | POST | `/api/ai/opencode/export` | 生成 opencode.json + AGENTS.md |
-| POST | `/api/ai/chat` | 自然语言调度指令 |
+| POST | `/api/ai/chat` | 自然语言调度指令（确定性解析） |
 | POST | `/api/auth/login` | 登录换取 JWT（失败 5 次锁定 60 秒） |
 | GET | `/api/auth/me` | 当前账号信息 |
 | POST | `/api/auth/change-password` | 修改口令（初始口令强制提示） |
@@ -203,6 +205,12 @@ python -m app.cli agent opencode "帮我排一次产"   # 交给 opencode
 示例：
 
 ```bash
+# 数智员工对话（opencode，多轮可回传 session_id 续接）
+curl -X POST localhost:8000/api/ai/agent/chat -H 'Content-Type: application/json' \
+  -H 'Authorization: Bearer <JWT>' \
+  -d '{"message":"现在最该担心哪张订单？帮我用交期优先排一次产"}'
+
+# 确定性自然语言调度（无需大模型）
 curl -X POST localhost:8000/api/ai/chat -H 'Content-Type: application/json' \
   -d '{"message":"CNC-M03 故障停机 4 小时，重新排产"}'
 ```

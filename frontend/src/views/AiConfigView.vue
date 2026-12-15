@@ -19,7 +19,7 @@ const exportResult = ref('')
 const chatMsg = ref('')
 const chatLoading = ref(false)
 const chatReply = ref('')
-const chatTrace = ref<{ tool: string; args: Record<string, any> }[]>([])
+const chatSessionId = ref<string | null>(null)
 
 const llmReady = ref(false)
 
@@ -84,11 +84,10 @@ async function runChat() {
   if (!chatMsg.value.trim()) return
   chatLoading.value = true
   chatReply.value = ''
-  chatTrace.value = []
   try {
-    const { data } = await api.agentRun(chatMsg.value)
+    const { data } = await api.agentChat(chatMsg.value, chatSessionId.value)
+    if (data.session_id) chatSessionId.value = data.session_id
     chatReply.value = data.reply || '(无回复)'
-    chatTrace.value = (data.trace || []).map((s: any) => ({ tool: s.tool, args: s.args }))
   } catch (e) {
     chatReply.value = `运行失败：${apiError(e)}`
   } finally {
@@ -158,7 +157,7 @@ onMounted(load)
     <section class="card">
       <div class="card-head">
         <h2>数智员工 · 智能体</h2>
-        <span class="card-title-sub">本地智能体循环（OpenAI 工具调用，无需 opencode）</span>
+        <span class="card-title-sub">opencode 驱动（替代原生智能体循环）</span>
       </div>
       <div class="cfg-body">
         <div class="grid2">
@@ -185,12 +184,6 @@ onMounted(load)
             </div>
           </div>
           <div v-if="chatReply" class="chat-reply">{{ chatReply }}</div>
-          <div v-if="chatTrace.length" class="chat-trace">
-            <div v-for="(t, i) in chatTrace" :key="i" class="trace-line">
-              <Pill tone="info">{{ t.tool }}</Pill>
-              <code>{{ JSON.stringify(t.args) }}</code>
-            </div>
-          </div>
         </div>
       </div>
     </section>
@@ -263,10 +256,6 @@ onMounted(load)
   margin-top: 12px; padding: 12px 14px; border-radius: 10px; font-size: 13px; line-height: 1.7;
   background: #0f1a2b; border: 1px solid var(--line-soft); color: #dbe7f7; white-space: pre-wrap;
 }
-.chat-trace { margin-top: 10px; display: flex; flex-direction: column; gap: 6px; }
-.trace-line { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); }
-.trace-line code { color: #cfe2ff; font-size: 11px; }
-
 .tools { padding: 6px 10px 12px; display: flex; flex-direction: column; }
 .tool-row {
   display: flex; align-items: center; gap: 12px; padding: 10px 8px; border-radius: 9px; cursor: pointer;

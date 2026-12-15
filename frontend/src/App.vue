@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from './stores/auth'
 import { useDataStore } from './stores/data'
 import { toasts } from './toast'
+import ChatSidebar from './components/ChatSidebar.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -145,6 +146,9 @@ const planPill = computed(() => {
         </router-view>
       </main>
     </div>
+
+    <!-- 数智员工对话侧边栏（可开合；kiosk 电子屏下自动隐藏） -->
+    <ChatSidebar />
 
     <!-- 全局 Toast -->
     <div class="toasts">

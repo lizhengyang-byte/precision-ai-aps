@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from .. import ops, security
 from ..ai import llm
 from ..ai.config_store import get_config, llm_available, resolve_llm, set_config
-from ..agent import opencode_gen
+from ..agent import opencode_client, opencode_gen
 from ..agent.loop import run_agent
 from ..agent.tools import TOOLS
 from ..database import get_db
@@ -73,6 +73,22 @@ def run(payload: dict, request: Request,
     result = run_agent(db, message, history)
     if result["ok"] and result.get("tool_calls"):
         ops.audit(db, user, "ai.agent.run", "agent", {"message": message, "tool_calls": result["tool_calls"]},
+                  request.client.host if request.client else "")
+    return result
+
+
+@router.post("/agent/chat")
+def agent_chat(payload: dict, request: Request,
+               user: "object" = Depends(security.require_roles("planner", "admin")),
+               db: Session = Depends(get_db)) -> dict:
+    """数智员工对话（opencode 驱动，替代原生智能体循环）。带 session_id 实现多轮连续。"""
+    message = (payload or {}).get("message", "").strip()
+    if not message:
+        raise HTTPException(400, "message 不能为空")
+    session_id = (payload or {}).get("session_id")
+    result = opencode_client.chat(message, session_id=session_id)
+    if result.get("ok"):
+        ops.audit(db, user, "ai.agent.opencode", "opencode", {"message": message},
                   request.client.host if request.client else "")
     return result
 

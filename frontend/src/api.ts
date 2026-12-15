@@ -80,5 +80,7 @@ export const api = {
   testAiConfig: (message?: string) => http.post('/api/ai/config/test', { message }),
   agentTools: () => http.get('/api/ai/tools'),
   agentRun: (message: string, history: any[] = []) => http.post('/api/ai/run', { message, history }),
+  agentChat: (message: string, sessionId: string | null = null) =>
+    http.post('/api/ai/agent/chat', { message, session_id: sessionId }, { timeout: 300000 }),
   agentOpencodeExport: () => http.post('/api/ai/opencode/export'),
 }
