@@ -88,16 +88,16 @@ async function submit() {
 <style scoped>
 .mask { position: fixed; inset: 0; z-index: 90; background: rgba(4, 8, 16, 0.62); display: grid; place-items: center; backdrop-filter: blur(4px); }
 .modal {
-  width: min(440px, 94vw); background: #131f33; border: 1px solid var(--line);
-  border-radius: 16px; padding: 20px; box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+  width: min(440px, 94vw); background: var(--panel); border: 1px solid var(--line);
+  border-radius: 16px; padding: 20px; box-shadow: var(--shadow-pop);
 }
 .head { display: flex; justify-content: space-between; align-items: center; }
 .head h3 { margin: 0; font-size: 15px; }
 .x { background: transparent; border: none; color: var(--muted); font-size: 14px; cursor: pointer; }
-.meta { margin: 14px 0; padding: 12px; background: #0f1a2b; border: 1px solid var(--line-soft); border-radius: 10px; display: flex; flex-direction: column; gap: 7px; }
+.meta { margin: 14px 0; padding: 12px; background: var(--deep); border: 1px solid var(--line-soft); border-radius: 10px; display: flex; flex-direction: column; gap: 7px; }
 .row { display: flex; justify-content: space-between; gap: 12px; font-size: 12px; }
-.row span { color: var(--muted); flex: none; }
-.row b { color: #dbe7f7; text-align: right; }
+.row span { color: var(--text-3); flex: none; }
+.row b { color: var(--text-bright); text-align: right; }
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
 @media (max-width: 480px) { .grid2 { grid-template-columns: 1fr; } }

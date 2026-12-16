@@ -78,10 +78,13 @@ v2 关键语义（对齐一木乐业真实车间）：
 源码在 `frontend/`，`npm run build` 产物输出到 `app/static/`（已提交，供 `uvicorn` 直接托管）；生产镜像由 Dockerfile 多阶段构建重新生成。技术栈：Vite + Vue3 + TypeScript + Pinia + UnoCSS + ECharts + Vue Router（hash 模式，免后端路由回退）。
 
 - `src/api.ts`：axios 实例 + JWT 拦截（401 自动跳登录）+ 全部类型化接口。
-- `src/stores/`：`auth`（登录/角色）、`data`（主数据/排产版本/策略建议/风险雷达/三级预警/可行性）。
-- `src/views/`：`LoginView` / `DashboardView`（看板 + 三级预警 + 双口径）/ `DispatchView`（派工·OEE·产能）/ `KioskView`（车间电子屏，30s 自动刷新）/ `AdminView`（账号·审批·审计）。
-- `src/components/`：`GanttChart`（ECharts custom 系列甘特，可点击报工）、`RiskRadar`、`StrategyPanel`、`AiChat`、`ReportModal`（报工即采工时）、`Pill`。
-- 主题 token 在 `uno.config.ts`（颜色）+ `src/styles.css`（CSS 变量），暗色工业风。
+- `src/stores/`：`auth`（登录/角色）、`data`（主数据/排产版本/策略建议/风险雷达/三级预警/可行性）、`theme`（亮/暗主题 + 主题色，持久化 localStorage，通过 `apply()` 改写 `html[data-theme]` 与 `--accent*` CSS 变量）、`tab`（多页签状态，首页固定 affix）。
+- `src/views/`：`LoginView`（分栏品牌页 + 表单）/ `DashboardView`（看板 + 三级预警 + 双口径）/ `DispatchView`（派工·OEE·产能）/ `KioskView`（车间电子屏，30s 自动刷新）/ `AdminView`（账号·审批·审计）/ `AiConfigView`（AI 配置）。
+- `src/layouts/BasicLayout.vue`：Soybean 风格外壳 = 侧边栏 + 顶栏 + 页签栏 + 内容区，挂载全局 `ChatSidebar` 与 toast。
+- `src/components/layout/`：`Sidebar`（可折叠菜单，logo + 图标 + 折叠态）/ `GlobalHeader`（面包屑 + 刷新/全屏/主题下拉/用户下拉）/ `TabBar`（多页签 + 右键菜单）/ `GlobalBreadcrumb`。
+- `src/components/common/`：`AppIcon` + `icons.ts`（内置线性 SVG 图标集，避免运行时拉取图标字体）。
+- `src/components/`（业务）：`GanttChart`（ECharts custom 系列甘特，可点击报工，颜色随主题变量读取）、`RiskRadar`、`StrategyPanel`、`AiChat`、`ReportModal`（报工即采工时）、`Pill`。
+- 主题 token 在 `src/styles.css`（亮/暗双主题 CSS 变量 + 卡片/按钮/胶囊/表格/表单组件类，语义色含 `--ok-soft` 等）+ `uno.config.ts`（颜色映射到 CSS 变量）。菜单/页签单一事实源在 `src/router.ts` 的 `MENU_ROUTES`（name + title + icon + roles）。
 - 开发：`cd frontend && npm run dev`（Vite 代理 `/api` 到 :8000）。改后端数据结构时同步更新 `src/types.ts`。
 
 ## 数智员工（AI Agent / CLI / opencode）

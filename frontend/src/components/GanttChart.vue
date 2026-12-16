@@ -27,6 +27,23 @@ function colorOf(a: Assignment, priority: number) {
   return PRIORITY[priority] || '#4f8cff'
 }
 
+function readTheme() {
+  const cs = getComputedStyle(document.documentElement)
+  const g = (name: string, fallback: string) => (cs.getPropertyValue(name).trim() || fallback)
+  return {
+    axisLine: g('--line', '#223049'),
+    splitLine: g('--line-soft', '#1b2740'),
+    axisLabel: g('--text-3', '#8ea3bf'),
+    yLabel: g('--code', '#cfe2ff'),
+    title: g('--text-bright', '#e6edf7'),
+    sub: g('--text-3', '#9fb3cd'),
+    panel: g('--panel', '#0f1a2b'),
+    border: g('--line', '#2b3d5c'),
+    dataZoomBg: g('--deep', '#0f1a2b'),
+    filler: g('--accent-wash', 'rgba(79, 140, 255, 0.14)'),
+  }
+}
+
 interface Pt {
   assignment: Assignment
   machineIdx: number
@@ -38,6 +55,7 @@ interface Pt {
 function render() {
   if (!el.value) return
   if (!chart) chart = echarts.init(el.value)
+  const T = readTheme()
 
   const machines = props.machines
   const as = props.assignments
@@ -72,41 +90,41 @@ function render() {
       grid: { left: 108, right: 24, top: 34, bottom: 52, containLabel: false },
       tooltip: {
         trigger: 'item',
-        backgroundColor: 'rgba(13, 22, 38, 0.97)',
-        borderColor: '#2b3d5c',
+        backgroundColor: T.panel,
+        borderColor: T.border,
         borderWidth: 1,
-        textStyle: { color: '#e6edf7', fontSize: 12 },
+        textStyle: { color: T.title, fontSize: 12 },
         padding: [10, 12],
         formatter: (params: any) => {
           const p = pts[params.dataIndex]
           if (!p) return ''
           const a = p.assignment
           return `<div style="font-weight:600;margin-bottom:4px">${a.order_code} · ${a.op_name}</div>` +
-            `<div style="color:#9fb3cd">设备 ${a.machine_code} · 人员 ${a.operator_code}</div>` +
-            `<div style="color:#9fb3cd">${a.start.replace('T', ' ').slice(0, 16)} → ${a.end.replace('T', ' ').slice(0, 16)}</div>` +
-            `<div style="color:#9fb3cd">数量 ${a.quantity} · 状态 ${a.status}${a.frozen ? ' · 已冻结' : ''}</div>`
+            `<div style="color:${T.sub}">设备 ${a.machine_code} · 人员 ${a.operator_code}</div>` +
+            `<div style="color:${T.sub}">${a.start.replace('T', ' ').slice(0, 16)} → ${a.end.replace('T', ' ').slice(0, 16)}</div>` +
+            `<div style="color:${T.sub}">数量 ${a.quantity} · 状态 ${a.status}${a.frozen ? ' · 已冻结' : ''}</div>`
         },
       },
       xAxis: {
         type: 'time',
         min: tmin - pad,
         max: tmax + pad,
-        axisLine: { lineStyle: { color: '#223049' } },
-        axisLabel: { color: '#8ea3bf', fontSize: 10, formatter: '{MM}-{dd} {HH}:{mm}' },
-        splitLine: { show: true, lineStyle: { color: '#1b2740' } },
+        axisLine: { lineStyle: { color: T.axisLine } },
+        axisLabel: { color: T.axisLabel, fontSize: 10, formatter: '{MM}-{dd} {HH}:{mm}' },
+        splitLine: { show: true, lineStyle: { color: T.splitLine } },
       },
       yAxis: {
         type: 'category',
         data: machines.map((m) => m.code),
-        axisLine: { lineStyle: { color: '#223049' } },
-        axisLabel: { color: '#cfe2ff', fontSize: 11, fontWeight: 600 },
+        axisLine: { lineStyle: { color: T.axisLine } },
+        axisLabel: { color: T.yLabel, fontSize: 11, fontWeight: 600 },
         axisTick: { show: false },
       },
       dataZoom: [
         {
           type: 'slider', xAxisIndex: 0, height: 18, bottom: 8,
-          borderColor: '#223049', backgroundColor: '#0f1a2b',
-          fillerColor: 'rgba(79,140,255,0.14)', textStyle: { color: '#8ea3bf', fontSize: 10 },
+          borderColor: T.axisLine, backgroundColor: T.dataZoomBg,
+          fillerColor: T.filler, textStyle: { color: T.axisLabel, fontSize: 10 },
         },
         { type: 'inside', xAxisIndex: 0 },
       ],
@@ -120,7 +138,7 @@ function render() {
             const catIdx = api.value(0)
             const start = api.coord([api.value(1), catIdx])
             const end = api.coord([api.value(2), catIdx])
-            const height = api.size([0, 1])[1] * 0.52
+            const height = api.size([0, 1])[1] * 0.5
             const y = start[1] - height / 2
             const w = Math.max(end[0] - start[0], 2)
             return {
@@ -129,7 +147,7 @@ function render() {
                 {
                   type: 'rect',
                   shape: { x: start[0], y, width: w, height, r: 3 },
-                  style: { fill: p.color, stroke: 'rgba(0,0,0,0.28)', lineWidth: 1 },
+                  style: { fill: p.color, stroke: 'rgba(0,0,0,0.25)', lineWidth: 1 },
                 },
               ],
             }
@@ -179,7 +197,7 @@ watch(() => [props.assignments, props.machines, props.orders], render, { deep: t
 .gantt-chart { width: 100%; height: 380px; }
 .gantt-empty {
   position: absolute; inset: 0; display: grid; place-items: center;
-  color: var(--muted); font-size: 13px; pointer-events: none;
+  color: var(--text-3); font-size: 13px; pointer-events: none;
 }
 @media (max-width: 760px) {
   .gantt-chart { height: 300px; }

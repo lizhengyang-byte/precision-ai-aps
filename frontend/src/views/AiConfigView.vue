@@ -254,21 +254,21 @@ onMounted(load)
 .chat-row .input { flex: 1; }
 .chat-reply {
   margin-top: 12px; padding: 12px 14px; border-radius: 10px; font-size: 13px; line-height: 1.7;
-  background: #0f1a2b; border: 1px solid var(--line-soft); color: #dbe7f7; white-space: pre-wrap;
+  background: var(--deep); border: 1px solid var(--line-soft); color: var(--text-bright); white-space: pre-wrap;
 }
 .tools { padding: 6px 10px 12px; display: flex; flex-direction: column; }
 .tool-row {
   display: flex; align-items: center; gap: 12px; padding: 10px 8px; border-radius: 9px; cursor: pointer;
 }
-.tool-row:hover { background: rgba(79, 140, 255, 0.05); }
+.tool-row:hover { background: var(--accent-wash); }
 .tool-row input { accent-color: var(--accent); flex: none; }
 .tool-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
-.tool-meta b { color: #dbe7f7; font-size: 13px; font-family: ui-monospace, monospace; }
+.tool-meta b { color: var(--text-bright); font-size: 13px; font-family: var(--mono); }
 .tool-desc { color: var(--faint); font-size: 11px; }
 .tool-side { display: flex; gap: 6px; flex: none; }
 
 .hint { margin-top: 14px; font-size: 12px; color: var(--faint); line-height: 1.8; }
-.hint code { color: #cfe2ff; background: #0f1a2b; padding: 1px 6px; border-radius: 5px; }
+.hint code { color: var(--code); background: var(--deep); padding: 1px 6px; border-radius: 5px; }
 
 .save-bar { display: flex; justify-content: flex-end; }
 .save-bar .btn { min-width: 140px; }

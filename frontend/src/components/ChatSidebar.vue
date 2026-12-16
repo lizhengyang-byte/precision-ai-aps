@@ -146,9 +146,9 @@ function onKeydown(e: KeyboardEvent) {
 .panel {
   position: fixed; top: 0; right: 0; height: 100vh; width: 384px; max-width: 92vw;
   display: flex; flex-direction: column;
-  background: linear-gradient(180deg, #0f1a2c, #0b1424);
+  background: var(--panel);
   border-left: 1px solid var(--line);
-  box-shadow: -18px 0 50px rgba(0, 0, 0, 0.45);
+  box-shadow: -18px 0 50px rgba(0, 0, 0, 0.2);
   transform: translateX(100%); transition: transform 0.24s ease;
 }
 .panel.open { transform: translateX(0); }
@@ -181,7 +181,7 @@ function onKeydown(e: KeyboardEvent) {
   white-space: pre-wrap; word-break: break-word;
 }
 .msg.user .bubble { background: linear-gradient(135deg, #4f8cff, #3a6fe0); color: #fff; border-bottom-right-radius: 4px; }
-.msg.assistant .bubble { background: #16233a; border: 1px solid var(--line-soft); color: #dbe7f7; border-bottom-left-radius: 4px; }
+.msg.assistant .bubble { background: var(--deep); border: 1px solid var(--line-soft); color: var(--text-bright); border-bottom-left-radius: 4px; }
 
 .typing { display: flex; gap: 5px; align-items: center; padding: 14px 16px; }
 .typing span { width: 6px; height: 6px; border-radius: 50%; background: var(--muted); animation: blink 1.2s infinite; }
@@ -191,8 +191,8 @@ function onKeydown(e: KeyboardEvent) {
 
 .composer { flex: none; display: flex; gap: 10px; padding: 12px 14px; border-top: 1px solid var(--line-soft); }
 .composer textarea {
-  flex: 1; resize: none; background: #0f1a2b; border: 1px solid var(--line); border-radius: 11px;
-  color: #dbe7f7; font: inherit; font-size: 13px; padding: 10px 12px; line-height: 1.6;
+  flex: 1; resize: none; background: var(--deep); border: 1px solid var(--line); border-radius: 11px;
+  color: var(--ink); font: inherit; font-size: 13px; padding: 10px 12px; line-height: 1.6;
 }
 .composer textarea:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px rgba(79, 140, 255, 0.15); }
 .send {

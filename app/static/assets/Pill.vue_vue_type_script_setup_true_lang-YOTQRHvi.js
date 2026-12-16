@@ -1,0 +1,1 @@
+import{d as n,c as o,n as a,Q as t,o as l}from"./index-C1N9PbPL.js";const p=n({__name:"Pill",props:{tone:{}},setup(e){return(s,r)=>(l(),o("span",{class:a(["pill",e.tone||"mute"])},[t(s.$slots,"default")],2))}});export{p as _};

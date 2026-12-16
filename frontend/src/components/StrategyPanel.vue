@@ -44,19 +44,19 @@ const emit = defineEmits<{ (e: 'adopt'): void }>()
 <style scoped>
 .strategy { display: flex; flex-direction: column; }
 .panel-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.panel-head h3 { margin: 0; font-size: 14px; font-weight: 600; }
-.tag { font-size: 10px; font-weight: 500; color: #9fd0ff; background: rgba(79, 140, 255, 0.14); border: 1px solid rgba(79, 140, 255, 0.35); border-radius: 999px; padding: 2px 8px; }
+.panel-head h3 { margin: 0; font-size: 14px; font-weight: 600; color: var(--text-bright); }
+.tag { font-size: 10px; font-weight: 500; color: var(--accent); background: var(--accent-wash); border: 1px solid var(--accent-ring); border-radius: 999px; padding: 2px 8px; }
 .line { display: flex; align-items: center; gap: 10px; margin: 12px 0 6px; }
-.line strong { font-size: 17px; color: #cfe2ff; }
-.line .key { color: var(--muted); font-size: 11px; }
-.llm { margin-left: auto; font-size: 10px; padding: 2px 7px; border-radius: 6px; color: #a5eaff; background: rgba(34, 211, 238, 0.1); border: 1px solid rgba(34, 211, 238, 0.3); }
-.llm.off { color: var(--faint); background: #121d30; border-color: #24334d; }
-.rationale { margin: 0 0 10px; color: #b4c6df; line-height: 1.65; font-size: 12px; }
+.line strong { font-size: 17px; color: var(--text-bright); }
+.line .key { color: var(--text-3); font-size: 11px; }
+.llm { margin-left: auto; font-size: 10px; padding: 2px 7px; border-radius: 6px; color: var(--info-soft); background: color-mix(in srgb, var(--info) 10%, transparent); border: 1px solid color-mix(in srgb, var(--info) 30%, transparent); }
+.llm.off { color: var(--text-4); background: var(--deep); border-color: var(--line-soft); }
+.rationale { margin: 0 0 10px; color: var(--text-2); line-height: 1.65; font-size: 12px; }
 .factors { border-top: 1px solid var(--line-soft); }
-.factor { display: flex; justify-content: space-between; gap: 10px; padding: 7px 0; border-bottom: 1px solid var(--line-soft); font-size: 11px; color: #9fb3cd; }
-.factor b { color: #dbe7f7; }
-.factor .reading { color: #7288a6; text-align: right; }
+.factor { display: flex; justify-content: space-between; gap: 10px; padding: 7px 0; border-bottom: 1px solid var(--line-soft); font-size: 11px; color: var(--text-3); }
+.factor b { color: var(--text-bright); }
+.factor .reading { color: var(--text-4); text-align: right; }
 .adopt { margin-top: 12px; width: 100%; justify-content: center; }
-.current { display: flex; justify-content: space-between; margin-top: 10px; font-size: 11px; color: var(--muted); }
-.current b { color: #cfe2ff; }
+.current { display: flex; justify-content: space-between; margin-top: 10px; font-size: 11px; color: var(--text-3); }
+.current b { color: var(--code); }
 </style>

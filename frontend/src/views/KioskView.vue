@@ -119,7 +119,12 @@ const stat = computed(() => [
 </template>
 
 <style scoped>
-.kiosk { padding: 26px 30px 40px; min-height: 100%; display: flex; flex-direction: column; gap: 18px; }
+/* 电子屏固定深色，内部变量重定义为暗色，不受亮/暗主题影响 */
+.kiosk {
+  padding: 26px 30px 40px; min-height: 100%; display: flex; flex-direction: column; gap: 18px;
+  --ink: #e7eef9; --muted: #92a6c2; --faint: #64778f;
+  --line: #243450; --line-soft: #1c2a44; --ok: #34d399; --bad: #f26b6b; --warn: #f5b544;
+}
 .k-head { display: flex; justify-content: space-between; align-items: flex-end; }
 .k-title .k-brand { font-size: 30px; font-weight: 750; letter-spacing: 1px; background: linear-gradient(90deg, #eaf2ff, #9fd0ff); -webkit-background-clip: text; background-clip: text; color: transparent; }
 .k-title .k-sub { color: var(--muted); font-size: 13px; margin-top: 4px; }

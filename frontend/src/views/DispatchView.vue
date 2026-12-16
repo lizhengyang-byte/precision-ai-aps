@@ -149,22 +149,29 @@ onMounted(async () => {
 
 <style scoped>
 .dispatch { display: flex; flex-direction: column; gap: 16px; }
-.loading { color: var(--muted); padding: 30px 0; text-align: center; }
+.loading { color: var(--text-3); padding: 30px 0; text-align: center; }
 
 .kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
-.kpi { padding: 15px 16px; border-radius: 13px; }
-.kpi .label { color: var(--muted); font-size: 12px; }
-.kpi .value { font-size: 25px; font-weight: 650; margin: 9px 0 5px; font-variant-numeric: tabular-nums; }
+.kpi {
+  position: relative; padding: 16px; border-radius: var(--radius); overflow: hidden;
+  transition: transform 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+}
+.kpi::before { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, var(--accent-wash), transparent 60%); opacity: 0; transition: opacity 0.18s ease; }
+.kpi:hover { transform: translateY(-2px); border-color: var(--line-strong); box-shadow: var(--shadow-pop); }
+.kpi:hover::before { opacity: 1; }
+.kpi > * { position: relative; }
+.kpi .label { color: var(--text-3); font-size: 12px; }
+.kpi .value { font-size: 26px; font-weight: 700; margin: 9px 0 5px; font-variant-numeric: tabular-nums; color: var(--text-bright); }
 .kpi .value.ok { color: var(--ok); } .kpi .value.warn { color: var(--warn); } .kpi .value.bad { color: var(--bad); }
-.kpi .sub { color: var(--muted); font-size: 11px; }
+.kpi .sub { color: var(--text-4); font-size: 11px; }
 
 .tbl-wrap { padding: 12px 16px 6px; }
-.code { color: #cfe2ff; font-weight: 600; }
-.empty { text-align: center; color: var(--faint); padding: 22px 0 !important; }
-.note { padding: 4px 18px 16px; color: var(--faint); font-size: 11px; line-height: 1.6; }
+.code { color: var(--code); font-weight: 600; }
+.empty { text-align: center; color: var(--text-4); padding: 22px 0 !important; }
+.note { padding: 4px 18px 16px; color: var(--text-4); font-size: 11px; line-height: 1.6; }
 b.ok { color: var(--ok); } b.warn { color: var(--warn); } b.bad { color: var(--bad); }
 
-.heatmap .cell { display: inline-block; min-width: 52px; padding: 4px 8px; border-radius: 7px; color: #eaf2ff; text-align: center; font-variant-numeric: tabular-nums; }
+.heatmap .cell { display: inline-block; min-width: 52px; padding: 4px 8px; border-radius: 7px; color: var(--text-bright); text-align: center; font-variant-numeric: tabular-nums; }
 
 @media (max-width: 900px) {
   .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }

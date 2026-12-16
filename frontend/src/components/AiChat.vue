@@ -77,8 +77,8 @@ async function send(text?: string) {
 .tag { font-size: 10px; color: var(--faint); }
 .log { max-height: 220px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding: 10px 2px; }
 .msg { max-width: 94%; padding: 8px 11px; border-radius: 11px; line-height: 1.55; font-size: 12px; white-space: pre-wrap; }
-.msg.user { align-self: flex-end; background: rgba(79, 140, 255, 0.16); border: 1px solid rgba(79, 140, 255, 0.35); }
-.msg.bot { align-self: flex-start; background: #0f1a2b; border: 1px solid var(--line-soft); color: #b9cadf; }
+.msg.user { align-self: flex-end; background: color-mix(in srgb, var(--accent) 16%, transparent); border: 1px solid var(--accent-ring); color: var(--ink); }
+.msg.bot { align-self: flex-start; background: var(--deep); border: 1px solid var(--line-soft); color: var(--text-2); }
 .msg.typing { color: var(--faint); }
 .form { display: flex; gap: 8px; margin-top: 8px; }
 .form .input { flex: 1; }
