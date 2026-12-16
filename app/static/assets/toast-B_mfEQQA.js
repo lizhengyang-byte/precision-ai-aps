@@ -1,0 +1,1 @@
+import{H as e}from"./index-KGWaq7rI.js";const n=3600;let a=0;const o=e([]);function f(i,t="info"){const s=++a;o.push({id:s,message:i,type:t,ttl:n}),setTimeout(()=>c(s),n)}function c(i){const t=o.findIndex(s=>s.id===i);t>=0&&o.splice(t,1)}export{f as a,c as d,o as t};

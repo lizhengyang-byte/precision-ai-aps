@@ -1,10 +1,12 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { api, apiError } from '../api'
 import { useAuthStore } from '../stores/auth'
 import { toast } from '../toast'
 import type { AgentTool, AiConfig } from '../types'
 import Pill from '../components/Pill.vue'
+import AppIcon from '../components/common/AppIcon.vue'
+import ToggleSwitch from '../components/common/ToggleSwitch.vue'
 
 const auth = useAuthStore()
 
@@ -14,6 +16,7 @@ const tools = ref<AgentTool[]>([])
 const saving = ref(false)
 const testing = ref(false)
 const testResult = ref('')
+const testOk = ref<boolean | null>(null)
 const exportResult = ref('')
 
 const chatMsg = ref('')
@@ -70,11 +73,14 @@ async function save() {
 async function testConn() {
   testing.value = true
   testResult.value = ''
+  testOk.value = null
   try {
     const { data } = await api.testAiConfig()
     testResult.value = `连接成功（模型 ${data.model}）：${data.reply}`
+    testOk.value = true
   } catch (e) {
     testResult.value = `连接失败：${apiError(e)}`
+    testOk.value = false
   } finally {
     testing.value = false
   }
@@ -106,16 +112,33 @@ async function exportOpencode() {
   }
 }
 
+/** 按分类分组工具，便于浏览 */
+const toolGroups = computed(() => {
+  const map = new Map<string, AgentTool[]>()
+  for (const t of tools.value) {
+    const list = map.get(t.category) || []
+    list.push(t)
+    map.set(t.category, list)
+  }
+  return [...map.entries()]
+})
+const enabledCount = computed(() => Object.values(toolToggle.value).filter(Boolean).length)
+
+function setGroup(cat: string, on: boolean) {
+  for (const t of tools.value) if (t.category === cat) toolToggle.value[t.name] = on
+}
+
 onMounted(load)
 </script>
 
 <template>
   <div class="aicfg">
     <!-- LLM 大模型 -->
-    <section class="card">
+    <section class="card reveal" style="--i: 0">
       <div class="card-head">
         <h2>大模型接入</h2>
         <span class="card-title-sub">OpenAI 兼容接口（DeepSeek / 火山方舟 / OpenAI 等）</span>
+        <Pill :tone="llmReady ? 'ok' : 'mute'">{{ llmReady ? '已配置密钥' : '未配置密钥' }}</Pill>
       </div>
       <div class="cfg-body">
         <div class="grid2">
@@ -137,8 +160,8 @@ onMounted(load)
             <input v-model="cfg!.llm.model" class="input" placeholder="deepseek-chat" />
           </div>
           <div class="field">
-            <label>温度 temperature</label>
-            <input v-model.number="cfg!.llm.temperature" type="number" step="0.1" min="0" max="2" class="input" />
+            <label>温度 temperature · <b>{{ Number(cfg!.llm.temperature).toFixed(1) }}</b></label>
+            <input v-model.number="cfg!.llm.temperature" type="range" min="0" max="2" step="0.1" class="range" />
           </div>
           <div class="field">
             <label>超时（秒）</label>
@@ -146,15 +169,21 @@ onMounted(load)
           </div>
         </div>
         <div class="row">
-          <Pill :tone="llmReady ? 'ok' : 'mute'">{{ llmReady ? '已配置密钥' : '未配置密钥' }}</Pill>
-          <button class="btn" :disabled="testing" @click="testConn">{{ testing ? '测试中…' : '测试连接' }}</button>
-          <span v-if="testResult" class="test-result">{{ testResult }}</span>
+          <button class="btn" :disabled="testing" @click="testConn">
+            <span v-if="testing" class="spin"></span>
+            <AppIcon v-else name="activity" :size="14" />{{ testing ? '测试中…' : '测试连接' }}
+          </button>
+          <transition name="fade">
+            <span v-if="testResult" class="test-result" :class="testOk ? 'ok' : 'bad'">
+              <AppIcon :name="testOk ? 'checkCircle' : 'alert'" :size="14" />{{ testResult }}
+            </span>
+          </transition>
         </div>
       </div>
     </section>
 
     <!-- 数智员工（Agent） -->
-    <section class="card">
+    <section class="card reveal" style="--i: 1">
       <div class="card-head">
         <h2>数智员工 · 智能体</h2>
         <span class="card-title-sub">opencode 驱动（替代原生智能体循环）</span>
@@ -167,7 +196,10 @@ onMounted(load)
           </div>
           <div class="field">
             <label>启用本地智能体</label>
-            <label class="chk"><input v-model="cfg!.agent.enabled" type="checkbox" /> 允许自动排产/报工/登记异常</label>
+            <div class="switch-row">
+              <ToggleSwitch v-model="cfg!.agent.enabled" label="允许自动排产/报工/登记异常" />
+              <span>允许自动排产 / 报工 / 登记异常</span>
+            </div>
           </div>
         </div>
         <div class="field">
@@ -180,34 +212,53 @@ onMounted(load)
             <label>试运行（向数智员工提问）</label>
             <div class="chat-row">
               <input v-model="chatMsg" class="input" placeholder="例如：现在最该担心哪张订单？帮我排一次产" @keyup.enter="runChat" />
-              <button class="btn primary" :disabled="chatLoading" @click="runChat">{{ chatLoading ? '思考中…' : '发送' }}</button>
+              <button class="btn primary" :disabled="chatLoading" @click="runChat">
+                <span v-if="chatLoading" class="spin"></span>
+                <AppIcon v-else name="send" :size="14" />{{ chatLoading ? '思考中…' : '发送' }}
+              </button>
             </div>
           </div>
-          <div v-if="chatReply" class="chat-reply">{{ chatReply }}</div>
+          <transition name="fade">
+            <div v-if="chatReply" class="chat-reply">
+              <div class="reply-head"><AppIcon name="ai" :size="14" />数智员工</div>
+              {{ chatReply }}
+            </div>
+          </transition>
         </div>
       </div>
     </section>
 
     <!-- 工具开关 -->
-    <section class="card">
-      <div class="card-head"><h2>工具开关</h2><span class="card-title-sub">控制数智员工可调用的能力</span></div>
+    <section class="card reveal" style="--i: 2">
+      <div class="card-head">
+        <h2>工具开关</h2>
+        <span class="card-title-sub">控制数智员工可调用的能力</span>
+        <Pill :tone="enabledCount ? 'info' : 'mute'">已启用 {{ enabledCount }}/{{ tools.length }}</Pill>
+      </div>
       <div class="tools">
-        <label v-for="t in tools" :key="t.name" class="tool-row">
-          <input v-model="toolToggle[t.name]" type="checkbox" />
-          <span class="tool-meta">
-            <b>{{ t.name }}</b>
-            <span class="tool-desc">{{ t.description }}</span>
-          </span>
-          <span class="tool-side">
-            <Pill :tone="t.read_only ? 'mute' : 'warn'">{{ t.read_only ? '只读' : '写' }}</Pill>
-            <Pill tone="mute">{{ t.category }}</Pill>
-          </span>
-        </label>
+        <div v-for="[cat, list] in toolGroups" :key="cat" class="tool-group">
+          <div class="tool-group-head">
+            <span class="chip">{{ cat }}</span>
+            <span class="group-count">{{ list.length }} 个</span>
+            <button class="link-btn" @click="setGroup(cat, true)">全开</button>
+            <button class="link-btn" @click="setGroup(cat, false)">全关</button>
+          </div>
+          <label v-for="t in list" :key="t.name" class="tool-row" :class="{ off: !toolToggle[t.name] }">
+            <ToggleSwitch v-model="toolToggle[t.name]" :label="t.name" />
+            <span class="tool-meta">
+              <b>{{ t.name }}</b>
+              <span class="tool-desc">{{ t.description }}</span>
+            </span>
+            <span class="tool-side">
+              <Pill :tone="t.read_only ? 'mute' : 'warn'">{{ t.read_only ? '只读' : '写' }}</Pill>
+            </span>
+          </label>
+        </div>
       </div>
     </section>
 
     <!-- opencode 落地 -->
-    <section class="card">
+    <section class="card reveal" style="--i: 3">
       <div class="card-head"><h2>opencode 落地</h2><span class="card-title-sub">以开源 opencode 作为 AI agent 运行载体</span></div>
       <div class="cfg-body">
         <div class="grid2">
@@ -217,12 +268,15 @@ onMounted(load)
           </div>
           <div class="field">
             <label>启用 opencode</label>
-            <label class="chk"><input v-model="cfg!.opencode.enabled" type="checkbox" /> 允许通过 opencode 运行数智员工</label>
+            <div class="switch-row">
+              <ToggleSwitch v-model="cfg!.opencode.enabled" label="允许通过 opencode 运行数智员工" />
+              <span>允许通过 opencode 运行数智员工</span>
+            </div>
           </div>
         </div>
         <div class="row">
-          <button class="btn primary" @click="exportOpencode">生成 opencode.json + AGENTS.md</button>
-          <span v-if="exportResult" class="test-result">{{ exportResult }}</span>
+          <button class="btn primary" @click="exportOpencode"><AppIcon name="download" :size="14" />生成 opencode.json + AGENTS.md</button>
+          <span v-if="exportResult" class="test-result ok">{{ exportResult }}</span>
         </div>
         <p class="hint">
           生成后在本目录运行 <code>opencode run --auto "帮我排一次产"</code>，需先设置环境变量
@@ -233,7 +287,10 @@ onMounted(load)
     </section>
 
     <div class="save-bar">
-      <button class="btn primary" :disabled="saving" @click="save">{{ saving ? '保存中…' : '保存全部配置' }}</button>
+      <button class="btn primary" :disabled="saving" @click="save">
+        <span v-if="saving" class="spin"></span>
+        <AppIcon v-else name="check" :size="14" />{{ saving ? '保存中…' : '保存全部配置' }}
+      </button>
     </div>
   </div>
 </template>
@@ -244,34 +301,55 @@ onMounted(load)
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .span2 { grid-column: span 2; }
 .row { display: flex; align-items: center; gap: 12px; margin-top: 14px; flex-wrap: wrap; }
-.test-result { color: var(--muted); font-size: 12px; }
+.test-result { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-3); }
+.test-result.ok { color: var(--ok-soft); }
+.test-result.bad { color: var(--bad-soft); }
 
-.chk { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); cursor: pointer; }
-.chk input { accent-color: var(--accent); }
+.switch-row { display: flex; align-items: center; gap: 10px; min-height: 36px; font-size: 12px; color: var(--text-3); }
+.range {
+  width: 100%; height: 36px; accent-color: var(--accent); cursor: pointer; background: transparent;
+}
+.field label b { color: var(--accent); font-variant-numeric: tabular-nums; }
 
 .chat { margin-top: 14px; }
 .chat-row { display: flex; gap: 10px; }
 .chat-row .input { flex: 1; }
 .chat-reply {
-  margin-top: 12px; padding: 12px 14px; border-radius: 10px; font-size: 13px; line-height: 1.7;
+  margin-top: 12px; padding: 12px 14px; border-radius: 11px; font-size: 13px; line-height: 1.75;
   background: var(--deep); border: 1px solid var(--line-soft); color: var(--text-bright); white-space: pre-wrap;
 }
-.tools { padding: 6px 10px 12px; display: flex; flex-direction: column; }
+.reply-head { display: flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 600; color: var(--accent); margin-bottom: 6px; }
+
+.tools { padding: 6px 12px 12px; display: flex; flex-direction: column; gap: 6px; }
+.tool-group { border: 1px solid var(--line-soft); border-radius: 11px; overflow: hidden; background: color-mix(in srgb, var(--deep) 45%, transparent); }
+.tool-group-head { display: flex; align-items: center; gap: 9px; padding: 8px 12px; border-bottom: 1px solid var(--line-soft); }
+.group-count { font-size: 11px; color: var(--text-4); margin-right: auto; }
+.link-btn {
+  font: inherit; font-size: 11px; padding: 2px 8px; border-radius: 6px; cursor: pointer;
+  border: 1px solid var(--line); background: transparent; color: var(--text-3);
+  transition: color 0.15s ease, border-color 0.15s ease, background 0.15s ease;
+}
+.link-btn:hover { color: var(--accent); border-color: var(--accent); background: var(--accent-wash); }
 .tool-row {
-  display: flex; align-items: center; gap: 12px; padding: 10px 8px; border-radius: 9px; cursor: pointer;
+  display: flex; align-items: center; gap: 12px; padding: 9px 12px; cursor: pointer;
+  transition: background 0.15s ease, opacity 0.2s ease;
 }
 .tool-row:hover { background: var(--accent-wash); }
-.tool-row input { accent-color: var(--accent); flex: none; }
-.tool-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
-.tool-meta b { color: var(--text-bright); font-size: 13px; font-family: var(--mono); }
-.tool-desc { color: var(--faint); font-size: 11px; }
+.tool-row.off .tool-meta { opacity: 0.5; }
+.tool-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; transition: opacity 0.2s ease; }
+.tool-meta b { color: var(--text-bright); font-size: 13px; font-family: var(--mono); font-weight: 600; }
+.tool-desc { color: var(--text-4); font-size: 11px; }
 .tool-side { display: flex; gap: 6px; flex: none; }
 
-.hint { margin-top: 14px; font-size: 12px; color: var(--faint); line-height: 1.8; }
-.hint code { color: var(--code); background: var(--deep); padding: 1px 6px; border-radius: 5px; }
+.hint { margin-top: 14px; font-size: 12px; color: var(--text-4); line-height: 1.8; }
+.hint code { color: var(--code); background: var(--deep); padding: 1px 6px; border-radius: 5px; font-family: var(--mono); font-size: 11.5px; }
 
-.save-bar { display: flex; justify-content: flex-end; }
-.save-bar .btn { min-width: 140px; }
+.save-bar {
+  position: sticky; bottom: 0; z-index: 10; display: flex; justify-content: flex-end;
+  padding: 12px 0 4px;
+  background: linear-gradient(180deg, transparent, var(--bg) 40%);
+}
+.save-bar .btn { min-width: 150px; justify-content: center; }
 
 @media (max-width: 900px) {
   .grid2 { grid-template-columns: 1fr; }

@@ -1,1 +1,0 @@
-import{D as a}from"./index-C1N9PbPL.js";let c=0;const t=a([]);function d(o,e="info"){const s=++c;t.push({id:s,message:o,type:e}),setTimeout(()=>{const i=t.findIndex(n=>n.id===s);i>=0&&t.splice(i,1)},3600)}export{d as a,t};
