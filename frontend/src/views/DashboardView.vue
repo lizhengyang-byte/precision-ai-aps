@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
-import { useDataStore } from '../stores/data'
-import { useAuthStore } from '../stores/auth'
+import { computed, h, onMounted, ref } from 'vue'
+import { NButton, NTag } from 'naive-ui'
+import { useDataStore } from '@/store/modules/data'
+import { useAuthStore } from '@/store/modules/auth'
 import { fmt, pct, num } from '../utils'
 import type { Assignment, Kpis, Progress } from '../types'
 import GanttChart from '../components/GanttChart.vue'
@@ -9,8 +10,6 @@ import RiskRadar from '../components/RiskRadar.vue'
 import StrategyPanel from '../components/StrategyPanel.vue'
 import AiChat from '../components/AiChat.vue'
 import ReportModal from '../components/ReportModal.vue'
-import Pill from '../components/Pill.vue'
-import AppIcon from '../components/common/AppIcon.vue'
 import AnimatedNumber from '../components/common/AnimatedNumber.vue'
 import RingProgress from '../components/common/RingProgress.vue'
 import Sparkline from '../components/common/Sparkline.vue'
@@ -93,7 +92,6 @@ const solveTrend = computed(() =>
 interface Kpi {
   label: string
   icon: string
-  /** 数值部分走滚动动画 */
   value: number
   decimals: number
   unit: string
@@ -177,6 +175,26 @@ function riskTone(level: string) {
   return level === '高' ? 'bad' : level === '中' ? 'warn' : level === '低' ? 'ok' : 'mute'
 }
 
+/** Pill tone → NTag type */
+const TONE_TYPE: Record<string, 'success' | 'warning' | 'error' | 'info' | 'default'> = {
+  ok: 'success', warn: 'warning', bad: 'error', info: 'info', mute: 'default', orange: 'warning',
+}
+const toneType = (t: string) => TONE_TYPE[t] || 'default'
+const tag = (text: string, tone: string) =>
+  h(NTag, { size: 'small', bordered: false, type: toneType(tone) }, { default: () => text })
+
+const ORDER_TABS = [
+  { key: 'orders' as const, label: '订单与交付', icon: 'package' },
+  { key: 'machines' as const, label: '设备台账', icon: 'factory' },
+  { key: 'workers' as const, label: '技能矩阵', icon: 'users' },
+  { key: 'versions' as const, label: '排产版本', icon: 'history' },
+]
+const SEARCH_PLACEHOLDER: Record<string, string> = {
+  orders: '搜索生产编号 / 产品 / 客户',
+  machines: '搜索设备编号 / 名称 / 车间',
+  workers: '搜索姓名 / 编号 / 车间',
+}
+
 async function solve() {
   try {
     const r = await data.solve(strategy.value)
@@ -226,10 +244,97 @@ function orderLabel(code: string) {
   return s.done ? '已完工' : s.doing ? '执行中' : '已排产'
 }
 
-/** 预警列表：按级别取前 4 条 */
 function topWarn(list: any[]) {
   return (list || []).slice(0, 4)
 }
+
+// ---- NDataTable 列定义（仅渲染层，不改业务逻辑） ----
+
+const orderColumns = [
+  { title: '生产编号', key: 'code', render: (o: any) => h('span', { class: 'code' }, o.code) },
+  { title: '产品', render: (o: any) => `${o.product_code} ${o.product_name}` },
+  { title: '数量', key: 'qty', align: 'right' as const },
+  { title: '客户', key: 'customer' },
+  { title: '要求交期', render: (o: any) => fmt(o.due_date) },
+  { title: '内部承诺', render: (o: any) => (o.planned_due_date ? fmt(o.planned_due_date) : '—') },
+  { title: '计划完工', render: (o: any) => plannedEnd(o.code) },
+  { title: '状态', render: (o: any) => tag(orderLabel(o.code), orderTone(o.code)) },
+  {
+    title: '交付风险',
+    render: (o: any) => {
+      const r = riskByCode.value[o.code]
+      return r ? tag(`${r.level} · ${r.reason}`, riskTone(r.level)) : tag('未排产', 'mute')
+    },
+  },
+]
+
+const machineColumns = [
+  { title: '设备', key: 'code', render: (m: any) => h('span', { class: 'code' }, m.code) },
+  { title: '名称', key: 'name' },
+  { title: '轴型', render: (m: any) => tag(m.axis_type, 'info') },
+  { title: '型号', key: 'model' },
+  {
+    title: '精度',
+    render: (m: any) => h('span', { class: 'stars' }, [
+      '★'.repeat(m.precision_grade || 0),
+      h('i', null, '★'.repeat(Math.max(5 - (m.precision_grade || 0), 0))),
+    ]),
+  },
+  {
+    title: '状态',
+    render: (m: any) => tag(m.status, m.status === 'running' ? 'ok' : m.status === 'down' ? 'bad' : 'warn'),
+  },
+  {
+    title: '利用率',
+    align: 'right' as const,
+    render: (m: any) => {
+      const u = kpis.value.utilization?.[m.code]
+      return h('span', { class: 'util' }, [
+        h('span', { class: 'util-bar' }, [h('i', { style: { width: pct(u) } })]),
+        pct(u),
+      ])
+    },
+  },
+]
+
+const workerColumns = [
+  { title: '人员', render: (w: any) => h('span', null, [w.name, h('span', { class: 'wcode' }, ` (${w.code})`)]) },
+  { title: '车间', render: (w: any) => w.workshop || '—' },
+  { title: '等级', render: (w: any) => h('span', { class: 'lv' }, `L${w.level}`) },
+  { title: '看管比', align: 'right' as const, render: (w: any) => `${w.machines_per_person} 台` },
+  ...skillTypes.map((t) => ({
+    title: SKILL_LABEL[t] || t,
+    render: (w: any) => {
+      const s = (w.skills || {})[t]
+      return h('span', { class: ['skill', { hi: s }] }, s ? `L${s}` : '—')
+    },
+  })),
+]
+
+const versionColumns = [
+  {
+    title: '版本',
+    render: (v: any) => h('span', null, [
+      h('span', { class: 'code' }, `#${v.id}`),
+      v.id === version.value?.id ? h('span', { class: 'cur-tag' }, '当前') : null,
+    ]),
+  },
+  { title: '时间', render: (v: any) => fmt(v.created_at) },
+  { title: '策略', key: 'strategy' },
+  { title: '求解器', key: 'solver' },
+  { title: '状态', render: (v: any) => tag(planStatusLabel[v.status] || v.status, planToneOf(v.status)) },
+  { title: '按期率', align: 'right' as const, render: (v: any) => pct(v.metrics?.kpis?.on_time_rate) },
+  { title: '拖期', align: 'right' as const, render: (v: any) => v.metrics?.kpis?.orders_late ?? '-' },
+  { title: '耗时', align: 'right' as const, render: (v: any) => `${num(v.solve_seconds, 1)}s` },
+  { title: '说明', render: (v: any) => v.note || '-' },
+  {
+    title: '',
+    render: (v: any) =>
+      v.parent_id
+        ? h(NButton, { size: 'tiny', quaternary: true, type: 'primary', onClick: () => showDiff(v) }, { default: () => '对比上一版' })
+        : null,
+  },
+]
 
 onMounted(async () => {
   try {
@@ -244,40 +349,30 @@ onMounted(async () => {
 <template>
   <div class="dash">
     <!-- 工具条 + 版本徽标 -->
-    <div class="toolbar reveal" style="--i: 0">
-      <div class="toolbar-left">
+    <NCard :bordered="false" class="card-wrapper toolbar">
+      <div class="toolbar-inner">
         <span class="version-badge">
           <span class="vb-dot"></span>
           <span class="vb-text">{{ versionBadge }}</span>
-          <Pill :tone="planToneOf(data.planStatus)">{{ planStatusLabel[data.planStatus] || '未排产' }}</Pill>
+          <NTag size="small" :bordered="false" :type="toneType(planToneOf(data.planStatus))">
+            {{ planStatusLabel[data.planStatus] || '未排产' }}
+          </NTag>
         </span>
-      </div>
-      <div class="toolbar-right">
-        <div class="select-wrap">
-          <AppIcon name="filter" :size="14" class="select-ico" />
-          <select v-model="strategy" class="input strategy-select">
-            <option v-for="s in STRATEGIES" :key="s.value" :value="s.value">{{ s.label }}</option>
-          </select>
+        <div class="toolbar-right">
+          <NSelect v-model:value="strategy" :options="STRATEGIES" class="strategy-select" size="small" />
+          <NButton type="primary" :loading="data.solving" :disabled="data.solving" @click="solve">
+            <template #icon><SvgIcon v-if="!data.solving" icon="play" class="text-14px" /></template>
+            {{ data.solving ? '求解中…' : '开始排产' }}
+          </NButton>
         </div>
-        <button class="btn primary" :disabled="data.solving" @click="solve">
-          <span v-if="data.solving" class="spin"></span>
-          <AppIcon v-else name="play" :size="14" />
-          {{ data.solving ? '求解中…' : '开始排产' }}
-        </button>
       </div>
-    </div>
+    </NCard>
 
     <!-- KPI -->
     <div class="kpis">
-      <div
-        v-for="(c, i) in kpiCards"
-        :key="c.label"
-        class="kpi card reveal"
-        :class="c.tone"
-        :style="{ '--i': i + 1 }"
-      >
+      <NCard v-for="c in kpiCards" :key="c.label" :bordered="false" class="card-wrapper kpi" :class="c.tone">
         <div class="kpi-top">
-          <span class="kpi-ico"><AppIcon :name="c.icon" :size="17" /></span>
+          <span class="kpi-ico"><SvgIcon :icon="c.icon" class="text-17px" /></span>
           <span class="label">{{ c.label }}</span>
         </div>
         <div class="kpi-mid">
@@ -289,18 +384,18 @@ onMounted(async () => {
           <Sparkline v-else-if="c.spark && c.spark.length" :values="c.spark" :tone="c.sparkTone || 'accent'" :width="78" :height="28" />
         </div>
         <div class="sub">{{ c.sub }}</div>
-      </div>
+      </NCard>
     </div>
 
     <!-- 三级交期预警（红/黄/橙） -->
-    <section v-if="warnings" class="card warn-strip reveal" style="--i: 7">
+    <NCard v-if="warnings" :bordered="false" class="card-wrapper warn-strip">
       <div class="warn-head">
         <h2>三级交期预警</h2>
         <span class="warn-sub">红：交期前 3 天 / 已逾期 · 黄：交期前 7 天 · 橙：齐套前 3 天未备</span>
         <div class="warn-total">
-          <Pill :tone="warnings.summary.red ? 'bad' : 'ok'">红 {{ warnings.summary.red }}</Pill>
-          <Pill :tone="warnings.summary.yellow ? 'warn' : 'mute'">黄 {{ warnings.summary.yellow }}</Pill>
-          <Pill :tone="warnings.summary.orange ? 'orange' : 'mute'">橙 {{ warnings.summary.orange }}</Pill>
+          <NTag size="small" :bordered="false" :type="warnings.summary.red ? 'error' : 'success'">红 {{ warnings.summary.red }}</NTag>
+          <NTag size="small" :bordered="false" :type="warnings.summary.yellow ? 'warning' : 'default'">黄 {{ warnings.summary.yellow }}</NTag>
+          <NTag size="small" :bordered="false" :type="warnings.summary.orange ? 'warning' : 'default'">橙 {{ warnings.summary.orange }}</NTag>
         </div>
       </div>
       <div class="warn-cols">
@@ -313,7 +408,7 @@ onMounted(async () => {
             <div v-for="w in topWarn(warnings.red)" :key="w.production_no" class="warn-item red">
               <b>{{ w.production_no }}</b><span>{{ w.product }} × {{ w.qty }} · {{ w.reason }}</span>
             </div>
-            <div v-if="!warnings.red.length" class="warn-none"><AppIcon name="checkCircle" :size="14" />无红色预警</div>
+            <div v-if="!warnings.red.length" class="warn-none"><SvgIcon icon="checkCircle" class="text-14px" />无红色预警</div>
           </div>
         </div>
         <div class="warn-col yellow" :class="{ zero: !warnings.yellow.length }">
@@ -325,7 +420,7 @@ onMounted(async () => {
             <div v-for="w in topWarn(warnings.yellow)" :key="w.production_no" class="warn-item yellow">
               <b>{{ w.production_no }}</b><span>{{ w.product }} × {{ w.qty }} · {{ w.reason }}</span>
             </div>
-            <div v-if="!warnings.yellow.length" class="warn-none"><AppIcon name="checkCircle" :size="14" />无黄色预警</div>
+            <div v-if="!warnings.yellow.length" class="warn-none"><SvgIcon icon="checkCircle" class="text-14px" />无黄色预警</div>
           </div>
         </div>
         <div class="warn-col orange" :class="{ zero: !warnings.orange.length }">
@@ -337,15 +432,15 @@ onMounted(async () => {
             <div v-for="w in topWarn(warnings.orange)" :key="w.production_no" class="warn-item orange">
               <b>{{ w.production_no }}</b><span>{{ w.product }} × {{ w.qty }} · {{ w.reason }}</span>
             </div>
-            <div v-if="!warnings.orange.length" class="warn-none"><AppIcon name="checkCircle" :size="14" />无齐套预警</div>
+            <div v-if="!warnings.orange.length" class="warn-none"><SvgIcon icon="checkCircle" class="text-14px" />无齐套预警</div>
           </div>
         </div>
       </div>
-    </section>
+    </NCard>
 
     <!-- 主区：甘特 + AI 列 -->
-    <div class="main-grid reveal" style="--i: 8">
-      <section class="card gantt-card">
+    <div class="main-grid">
+      <NCard :bordered="false" class="card-wrapper gantt-card">
         <div class="card-head">
           <h2>设备甘特图</h2>
           <div class="legend">
@@ -359,133 +454,80 @@ onMounted(async () => {
         <div class="gantt-body">
           <GanttChart :assignments="assignments" :machines="machines" :orders="orders" @report="onReport" />
         </div>
-      </section>
+      </NCard>
 
       <aside class="ai-col">
-        <div class="card ai-panel"><StrategyPanel :advice="data.advice" :llm-enabled="!!data.advice?.llm_enabled" @adopt="solve" /></div>
-        <div class="card ai-panel"><RiskRadar :radar="data.radar" /></div>
-        <div class="card ai-panel"><AiChat @changed="data.refresh()" /></div>
+        <NCard :bordered="false" class="card-wrapper ai-panel"><StrategyPanel :advice="data.advice" :llm-enabled="!!data.advice?.llm_enabled" @adopt="solve" /></NCard>
+        <NCard :bordered="false" class="card-wrapper ai-panel"><RiskRadar :radar="data.radar" /></NCard>
+        <NCard :bordered="false" class="card-wrapper ai-panel"><AiChat @changed="data.refresh()" /></NCard>
       </aside>
     </div>
 
     <!-- 明细 Tab -->
-    <section class="card tabs-card reveal" style="--i: 9">
-      <div class="tabs-bar">
-        <div class="tabs" role="tablist">
-          <button
-            v-for="t in (['orders', 'machines', 'workers', 'versions'] as const)"
-            :key="t"
-            role="tab"
-            :aria-selected="activeTab === t"
-            :class="{ active: activeTab === t }"
-            @click="activeTab = t"
-          >
-            <AppIcon :name="{ orders: 'package', machines: 'factory', workers: 'users', versions: 'history' }[t]" :size="15" />
-            {{ { orders: '订单与交付', machines: '设备台账', workers: '技能矩阵', versions: '排产版本' }[t] }}
-            <span class="tab-count">{{ tabCounts[t] }}</span>
-          </button>
-        </div>
-        <div v-if="activeTab !== 'versions'" class="search">
-          <AppIcon name="search" :size="14" class="search-ico" />
-          <input
-            v-model="keyword"
-            class="input"
-            :placeholder="{ orders: '搜索生产编号 / 产品 / 客户', machines: '搜索设备编号 / 名称 / 车间', workers: '搜索姓名 / 编号 / 车间' }[activeTab as 'orders' | 'machines' | 'workers']"
-          />
-          <button v-if="keyword" class="search-clear" aria-label="清空" @click="keyword = ''"><AppIcon name="close" :size="12" /></button>
-        </div>
+    <NCard :bordered="false" class="card-wrapper tabs-card">
+      <div class="tabs-head">
+        <NTabs v-model:value="activeTab" type="line" class="tabs">
+          <NTab v-for="t in ORDER_TABS" :key="t.key" :name="t.key">
+            <SvgIcon :icon="t.icon" class="text-15px" />{{ t.label }}
+            <span class="tab-count">{{ tabCounts[t.key] }}</span>
+          </NTab>
+        </NTabs>
+        <NInput
+          v-if="activeTab !== 'versions'"
+          v-model:value="keyword"
+          clearable
+          class="search"
+          :placeholder="SEARCH_PLACEHOLDER[activeTab]"
+        >
+          <template #prefix><SvgIcon icon="search" class="text-14px" /></template>
+        </NInput>
       </div>
 
-      <div v-show="activeTab === 'orders'" class="tbl-wrap">
-        <table class="tbl">
-          <thead><tr><th>生产编号</th><th>产品</th><th>数量</th><th>客户</th><th>要求交期</th><th>内部承诺</th><th>计划完工</th><th>状态</th><th>交付风险</th></tr></thead>
-          <tbody>
-            <tr v-for="o in filteredOrders" :key="o.code">
-              <td class="code">{{ o.code }}</td>
-              <td>{{ o.product_code }} {{ o.product_name }}</td>
-              <td class="num">{{ o.qty }}</td>
-              <td>{{ o.customer }}</td>
-              <td>{{ fmt(o.due_date) }}</td>
-              <td>{{ o.planned_due_date ? fmt(o.planned_due_date) : '—' }}</td>
-              <td>{{ plannedEnd(o.code) }}</td>
-              <td><Pill :tone="orderTone(o.code)">{{ orderLabel(o.code) }}</Pill></td>
-              <td><Pill :tone="riskTone(riskByCode[o.code]?.level)">{{ riskByCode[o.code] ? riskByCode[o.code].level + ' · ' + riskByCode[o.code].reason : '未排产' }}</Pill></td>
-            </tr>
-            <tr v-if="!filteredOrders.length"><td colspan="9" class="empty">{{ keyword ? '没有匹配的订单' : '暂无订单' }}</td></tr>
-          </tbody>
-        </table>
-      </div>
-
-      <div v-show="activeTab === 'machines'" class="tbl-wrap">
-        <template v-for="ws in workshops" :key="ws">
-          <div v-if="filteredMachines.some((x) => x.workshop === ws)" class="ws-title">
-            <AppIcon name="factory" :size="13" />{{ ws }}车间
-            <span class="ws-count">{{ filteredMachines.filter((x) => x.workshop === ws).length }} 台</span>
-          </div>
-          <table v-if="filteredMachines.some((x) => x.workshop === ws)" class="tbl">
-            <thead><tr><th>设备</th><th>名称</th><th>轴型</th><th>型号</th><th>精度</th><th>状态</th><th>利用率</th></tr></thead>
-            <tbody>
-              <tr v-for="m in filteredMachines.filter((x) => x.workshop === ws)" :key="m.code">
-                <td class="code">{{ m.code }}</td>
-                <td>{{ m.name }}</td>
-                <td><Pill :tone="'info'">{{ m.axis_type }}</Pill></td>
-                <td>{{ m.model }}</td>
-                <td><span class="stars">{{ '★'.repeat(m.precision_grade) }}<i>{{ '★'.repeat(Math.max(5 - m.precision_grade, 0)) }}</i></span></td>
-                <td><Pill :tone="m.status === 'running' ? 'ok' : m.status === 'down' ? 'bad' : 'warn'">{{ m.status }}</Pill></td>
-                <td class="num">
-                  <span class="util">
-                    <span class="util-bar"><i :style="{ width: pct(kpis.utilization?.[m.code]) }"></i></span>
-                    {{ pct(kpis.utilization?.[m.code]) }}
-                  </span>
-                </td>
-              </tr>
-            </tbody>
-          </table>
+      <div class="tab-body">
+        <template v-if="activeTab === 'orders'">
+          <NDataTable :columns="orderColumns" :data="filteredOrders" :row-key="(o: any) => o.code" size="small" :bordered="false" />
+          <NEmpty v-if="!filteredOrders.length" description="暂无订单" class="tab-empty" />
         </template>
-        <div v-if="!filteredMachines.length" class="empty">没有匹配的设备</div>
-      </div>
 
-      <div v-show="activeTab === 'workers'" class="tbl-wrap">
-        <table class="tbl">
-          <thead><tr><th>人员</th><th>车间</th><th>等级</th><th>看管比</th><th v-for="t in skillTypes" :key="t">{{ SKILL_LABEL[t] || t }}</th></tr></thead>
-          <tbody>
-            <tr v-for="w in filteredWorkers" :key="w.code">
-              <td>{{ w.name }} <span class="wcode">({{ w.code }})</span></td>
-              <td>{{ w.workshop || '—' }}</td>
-              <td><span class="lv">L{{ w.level }}</span></td>
-              <td class="num">{{ w.machines_per_person }} 台</td>
-              <td v-for="t in skillTypes" :key="t">
-                <span class="skill" :class="{ hi: (w.skills || {})[t] }">{{ (w.skills || {})[t] ? 'L' + (w.skills || {})[t] : '—' }}</span>
-              </td>
-            </tr>
-            <tr v-if="!filteredWorkers.length"><td :colspan="4 + skillTypes.length" class="empty">没有匹配的人员</td></tr>
-          </tbody>
-        </table>
-        <div class="diff-box"><b>技能覆盖（≥L3）</b>{{ skillTypes.map((t) => `${SKILL_LABEL[t] || t} ${skillCoverage[t]} 人`).join(' · ') }}</div>
-      </div>
+        <template v-else-if="activeTab === 'machines'">
+          <template v-for="ws in workshops" :key="ws">
+            <template v-if="filteredMachines.some((x) => x.workshop === ws)">
+              <div class="ws-title">
+                <SvgIcon icon="factory" class="text-13px" />{{ ws }}车间
+                <span class="ws-count">{{ filteredMachines.filter((x) => x.workshop === ws).length }} 台</span>
+              </div>
+              <NDataTable
+                :columns="machineColumns"
+                :data="filteredMachines.filter((x) => x.workshop === ws)"
+                :row-key="(m: any) => m.code"
+                size="small"
+                :bordered="false"
+              />
+            </template>
+          </template>
+          <NEmpty v-if="!filteredMachines.length" description="没有匹配的设备" class="tab-empty" />
+        </template>
 
-      <div v-show="activeTab === 'versions'" class="tbl-wrap">
-        <table class="tbl">
-          <thead><tr><th>版本</th><th>时间</th><th>策略</th><th>求解器</th><th>状态</th><th>按期率</th><th>拖期</th><th>耗时</th><th>说明</th><th></th></tr></thead>
-          <tbody>
-            <tr v-for="v in versions" :key="v.id" :class="{ current: v.id === version?.id }">
-              <td class="code">#{{ v.id }}<span v-if="v.id === version?.id" class="cur-tag">当前</span></td>
-              <td>{{ fmt(v.created_at) }}</td>
-              <td>{{ v.strategy }}</td>
-              <td>{{ v.solver }}</td>
-              <td><Pill :tone="planToneOf(v.status)">{{ planStatusLabel[v.status] || v.status }}</Pill></td>
-              <td class="num">{{ pct(v.metrics?.kpis?.on_time_rate) }}</td>
-              <td class="num">{{ v.metrics?.kpis?.orders_late ?? '-' }}</td>
-              <td class="num">{{ num(v.solve_seconds, 1) }}s</td>
-              <td>{{ v.note || '-' }}</td>
-              <td><button v-if="v.parent_id" class="btn ghost sm" @click="showDiff(v)"><AppIcon name="route" :size="13" />对比上一版</button></td>
-            </tr>
-            <tr v-if="!versions.length"><td colspan="10" class="empty">暂无版本</td></tr>
-          </tbody>
-        </table>
-        <div v-if="diffText" class="diff-box">{{ diffText }}</div>
+        <template v-else-if="activeTab === 'workers'">
+          <NDataTable :columns="workerColumns" :data="filteredWorkers" :row-key="(w: any) => w.code" size="small" :bordered="false" :scroll-x="1100" />
+          <NEmpty v-if="!filteredWorkers.length" description="没有匹配的人员" class="tab-empty" />
+          <div class="diff-box"><b>技能覆盖（≥L3）</b>{{ skillTypes.map((t) => `${SKILL_LABEL[t] || t} ${skillCoverage[t]} 人`).join(' · ') }}</div>
+        </template>
+
+        <template v-else>
+          <NDataTable
+            :columns="versionColumns"
+            :data="versions"
+            :row-key="(v: any) => v.id"
+            size="small"
+            :bordered="false"
+            :row-props="(v: any) => ({ class: v.id === version?.id ? 'current-row' : '' })"
+          />
+          <NEmpty v-if="!versions.length" description="暂无版本" class="tab-empty" />
+          <div v-if="diffText" class="diff-box">{{ diffText }}</div>
+        </template>
       </div>
-    </section>
+    </NCard>
 
     <ReportModal :assignment="reporting" @close="reporting = null" @saved="data.refresh()" />
   </div>
@@ -495,11 +537,11 @@ onMounted(async () => {
 .dash { display: flex; flex-direction: column; gap: 16px; }
 
 /* ---------- 工具条 ---------- */
-.toolbar { display: flex; justify-content: space-between; align-items: center; gap: 14px; flex-wrap: wrap; }
+.toolbar :deep(.n-card__content) { padding: 10px 16px; }
+.toolbar-inner { display: flex; justify-content: space-between; align-items: center; gap: 14px; flex-wrap: wrap; }
 .version-badge {
   display: inline-flex; align-items: center; gap: 9px; font-size: 12px; color: var(--text-3);
-  padding: 6px 8px 6px 13px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel);
-  box-shadow: var(--shadow-xs);
+  padding: 6px 8px 6px 13px; border: 1px solid var(--line); border-radius: 999px; background: var(--bg-soft);
 }
 .vb-dot {
   width: 8px; height: 8px; border-radius: 50%; background: var(--ok); flex: none;
@@ -508,33 +550,26 @@ onMounted(async () => {
 }
 .vb-text { font-variant-numeric: tabular-nums; }
 .toolbar-right { display: flex; gap: 10px; align-items: center; }
-.select-wrap { position: relative; }
-.select-ico { position: absolute; left: 11px; top: 50%; transform: translateY(-50%); color: var(--text-4); pointer-events: none; }
-.strategy-select { width: 190px; padding-left: 32px; }
+.strategy-select { width: 190px; }
 
 /* ---------- KPI ---------- */
 .kpis { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; }
-.kpi {
-  position: relative; padding: 15px 16px 14px; border-radius: var(--radius); overflow: hidden;
-  transition: transform 0.26s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.2s ease, box-shadow 0.26s ease;
-}
-/* 顶部彩色细线：按语义色变化 */
+.kpi { position: relative; overflow: hidden; transition: transform 0.26s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.26s ease; }
 .kpi::before {
-  content: ""; position: absolute; left: 0; right: 0; top: 0; height: 2px;
-  background: linear-gradient(90deg, var(--accent), transparent 85%);
-  opacity: 0.55; transition: opacity 0.2s ease;
+  content: ""; position: absolute; left: 0; right: 0; top: 0; height: 2px; z-index: 1;
+  background: linear-gradient(90deg, var(--accent), transparent 85%); opacity: 0.55; transition: opacity 0.2s ease;
 }
 .kpi.ok::before { background: linear-gradient(90deg, var(--ok), transparent 85%); }
 .kpi.warn::before { background: linear-gradient(90deg, var(--warn), transparent 85%); }
 .kpi.bad::before { background: linear-gradient(90deg, var(--bad), transparent 85%); }
-.kpi:hover { transform: translateY(-3px); border-color: var(--line-strong); box-shadow: var(--shadow-lg); }
+.kpi:hover { transform: translateY(-3px); box-shadow: var(--shadow-lg); }
 .kpi:hover::before { opacity: 1; }
-.kpi > * { position: relative; z-index: 1; }
+.kpi :deep(.n-card__content) { padding: 15px 16px 14px; }
 .kpi-top { display: flex; align-items: center; gap: 8px; }
 .kpi-ico {
   width: 26px; height: 26px; border-radius: 8px; display: grid; place-items: center; flex: none;
   color: var(--accent); background: var(--accent-wash); border: 1px solid var(--accent-ring);
-  transition: transform 0.3s cubic-bezier(0.34, 1.56, 0.64, 1), background 0.2s ease;
+  transition: transform 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 .kpi:hover .kpi-ico { transform: scale(1.1) rotate(-4deg); }
 .kpi.ok .kpi-ico { color: var(--ok); background: color-mix(in srgb, var(--ok) 12%, transparent); border-color: color-mix(in srgb, var(--ok) 30%, transparent); }
@@ -551,7 +586,7 @@ onMounted(async () => {
 .kpi .sub { color: var(--text-4); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* ---------- 三级预警 ---------- */
-.warn-strip { padding: 15px 18px 16px; }
+.warn-strip :deep(.n-card__content) { padding: 15px 18px 16px; }
 .warn-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
 .warn-head h2 { margin: 0; font-size: 15px; font-weight: 650; color: var(--text-bright); }
 .warn-sub { color: var(--text-4); font-size: 11px; }
@@ -560,7 +595,7 @@ onMounted(async () => {
 .warn-col {
   position: relative; background: var(--deep); border: 1px solid var(--line-soft); border-radius: 12px;
   padding: 12px 14px 13px; overflow: hidden;
-  transition: transform 0.24s var(--ease-out), border-color 0.2s ease, box-shadow 0.24s ease;
+  transition: transform 0.24s ease, border-color 0.2s ease, box-shadow 0.24s ease;
 }
 .warn-col::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; border-radius: 3px; }
 .warn-col.red::before { background: var(--bad); }
@@ -579,7 +614,7 @@ onMounted(async () => {
 .warn-item {
   display: flex; gap: 8px; font-size: 11px; align-items: baseline; color: var(--text-3);
   padding: 4px 7px; border-radius: 7px; background: color-mix(in srgb, var(--panel) 55%, transparent);
-  transition: background 0.15s ease, transform 0.18s var(--ease-out);
+  transition: background 0.15s ease, transform 0.18s ease;
 }
 .warn-item:hover { background: var(--panel); transform: translateX(3px); }
 .warn-item b { color: var(--text-bright); flex: none; font-variant-numeric: tabular-nums; }
@@ -590,47 +625,32 @@ onMounted(async () => {
 /* ---------- 主区 ---------- */
 .main-grid { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 16px; align-items: start; }
 .gantt-card { min-width: 0; }
+.gantt-card :deep(.n-card__content) { padding: 8px 8px 6px; }
 .gantt-body { padding: 8px 8px 6px; }
 .legend { display: flex; flex-wrap: wrap; gap: 12px; color: var(--text-3); font-size: 11px; }
 .legend span { display: inline-flex; align-items: center; gap: 5px; }
 .legend i { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
 
 .ai-col { display: flex; flex-direction: column; gap: 16px; }
-.ai-panel { padding: 16px 18px; }
+.ai-panel :deep(.n-card__content) { padding: 16px 18px; }
 
 /* ---------- 明细 ---------- */
-.tabs-card { overflow: hidden; }
-.tabs-bar {
+.tabs-card :deep(.n-card__content) { padding: 0; }
+.tabs-head {
   display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap;
-  padding: 10px 16px 0; border-bottom: 1px solid var(--line-soft);
+  padding: 6px 16px 0; border-bottom: 1px solid var(--line-soft);
 }
-.tabs { display: flex; gap: 2px; }
-.tabs button {
-  position: relative; display: inline-flex; align-items: center; gap: 7px;
-  background: transparent; border: none; border-bottom: 2px solid transparent; color: var(--text-3);
-  padding: 9px 13px 10px; font: inherit; font-size: 12px; cursor: pointer; white-space: nowrap;
-  transition: color 0.16s ease, border-color 0.2s ease, background 0.16s ease;
-}
-.tabs button:hover { color: var(--text-2); background: var(--hover); border-radius: 8px 8px 0 0; }
-.tabs button.active { color: var(--text-bright); border-bottom-color: var(--accent); font-weight: 600; }
-.tabs button.active :deep(svg) { color: var(--accent); }
+.tabs { flex: 1; min-width: 0; }
+.tabs :deep(.n-tab) { padding: 9px 13px 10px; }
 .tab-count {
-  font-size: 10px; padding: 1px 6px; border-radius: 999px; color: var(--text-4);
+  margin-left: 6px; font-size: 10px; padding: 1px 6px; border-radius: 999px; color: var(--text-4);
   background: var(--deep); border: 1px solid var(--line-soft); font-variant-numeric: tabular-nums;
 }
-.tabs button.active .tab-count { color: var(--accent); background: var(--accent-wash); border-color: var(--accent-ring); }
+.tabs :deep(.n-tab--active) .tab-count { color: var(--accent); background: var(--accent-wash); border-color: var(--accent-ring); }
+.search { width: 250px; margin-bottom: 8px; }
+.tab-body { padding: 12px 16px 16px; }
+.tab-empty { padding: 18px 0; }
 
-.search { position: relative; width: 250px; margin-bottom: 8px; }
-.search-ico { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: var(--text-4); pointer-events: none; }
-.search .input { padding: 6px 28px 6px 30px; font-size: 12px; border-radius: 999px; }
-.search-clear {
-  position: absolute; right: 8px; top: 50%; transform: translateY(-50%); width: 18px; height: 18px;
-  border: none; border-radius: 50%; background: var(--deep); color: var(--text-3); cursor: pointer;
-  display: grid; place-items: center; padding: 0; transition: background 0.15s ease, color 0.15s ease;
-}
-.search-clear:hover { background: var(--accent-wash); color: var(--accent); }
-
-.tbl-wrap { padding: 12px 16px 16px; }
 .ws-title {
   display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: var(--text-3); font-weight: 600;
   letter-spacing: 0.4px; margin: 12px 0 6px; padding-left: 2px;
@@ -638,21 +658,18 @@ onMounted(async () => {
 .ws-count { color: var(--text-4); font-weight: 500; }
 .code { color: var(--code); font-weight: 600; }
 .wcode { color: var(--text-4); font-size: 11px; }
-.empty { text-align: center; color: var(--text-4); padding: 22px 0 !important; }
 .lv { font-size: 10.5px; padding: 1px 7px; border-radius: 6px; color: var(--text-3); background: var(--deep); border: 1px solid var(--line-soft); }
 .stars { color: var(--warn); letter-spacing: 1px; }
 .stars i { color: var(--line-strong); font-style: normal; opacity: 0.6; }
-.util { display: inline-flex; align-items: center; gap: 8px; }
+.util { display: inline-flex; align-items: center; gap: 8px; font-variant-numeric: tabular-nums; }
 .util-bar { width: 46px; height: 5px; border-radius: 3px; background: var(--deep); overflow: hidden; display: inline-block; }
 .util-bar i { display: block; height: 100%; border-radius: 3px; background: linear-gradient(90deg, var(--accent), var(--info)); }
 .skill {
   display: inline-block; min-width: 30px; text-align: center; padding: 2px 7px; border-radius: 6px; font-size: 10px;
   color: var(--text-4); background: var(--deep); border: 1px solid var(--line-soft);
-  transition: transform 0.18s var(--ease-spring), background 0.15s ease;
 }
 .skill.hi { color: var(--code); background: var(--accent-wash); border-color: var(--accent-ring); }
-.skill.hi:hover { transform: scale(1.12); }
-tr.current td { background: color-mix(in srgb, var(--accent) 6%, transparent); }
+.current-row td { background: color-mix(in srgb, var(--accent) 6%, transparent) !important; }
 .cur-tag {
   margin-left: 6px; font-size: 9.5px; font-weight: 600; padding: 1px 6px; border-radius: 999px;
   color: var(--accent); background: var(--accent-wash); border: 1px solid var(--accent-ring);
@@ -662,6 +679,8 @@ tr.current td { background: color-mix(in srgb, var(--accent) 6%, transparent); }
   border-radius: 9px; color: var(--text-3); font-size: 11px; line-height: 1.7; white-space: pre-wrap;
 }
 .diff-box b { color: var(--text-2); margin-right: 8px; font-weight: 600; }
+
+@keyframes pulse-dot { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
 
 @media (max-width: 1480px) {
   .kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }

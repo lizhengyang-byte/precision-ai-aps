@@ -1,7 +1,47 @@
 <script setup lang="ts">
-// 主题由 stores/theme.ts 在挂载前应用；此处仅渲染路由出口
+import { computed } from 'vue';
+import { darkTheme, dateZhCN, zhCN } from 'naive-ui';
+import type { WatermarkProps } from 'naive-ui';
+import { useThemeStore } from '@/store/modules/theme';
+
+defineOptions({
+  name: 'App'
+});
+
+const themeStore = useThemeStore();
+
+const naiveDarkTheme = computed(() => (themeStore.darkMode ? darkTheme : undefined));
+
+const watermarkProps = computed<WatermarkProps>(() => {
+  return {
+    content: themeStore.watermarkContent,
+    cross: true,
+    fullscreen: true,
+    fontSize: 16,
+    lineHeight: 16,
+    width: 384,
+    height: 384,
+    xOffset: 12,
+    yOffset: 60,
+    rotate: -15,
+    zIndex: 9999
+  };
+});
 </script>
 
 <template>
-  <router-view />
+  <NConfigProvider
+    :theme="naiveDarkTheme"
+    :theme-overrides="themeStore.naiveTheme"
+    :locale="zhCN"
+    :date-locale="dateZhCN"
+    class="h-full"
+  >
+    <AppProvider>
+      <RouterView class="bg-layout" />
+      <NWatermark v-if="themeStore.watermark.visible" v-bind="watermarkProps" />
+    </AppProvider>
+  </NConfigProvider>
 </template>
+
+<style scoped></style>

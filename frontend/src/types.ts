@@ -237,6 +237,24 @@ export interface Feasibility {
   load_heatmap: { process_type: string; label: string; utilization: number; level: string }[]
 }
 
+export interface AiSource {
+  id: string
+  name: string
+  base_url: string
+  api_key: string
+  api_key_set?: boolean
+  model: string
+  temperature: number
+  timeout: number
+  enabled: boolean
+}
+
+export interface AiRouting {
+  active: string
+  fallback: string[]
+  failover: boolean
+}
+
 export interface AiConfig {
   llm: {
     base_url: string
@@ -246,9 +264,33 @@ export interface AiConfig {
     timeout: number
     api_key_set?: boolean
   }
+  sources: AiSource[]
+  routing: AiRouting
   agent: { enabled: boolean; max_rounds: number; system_prompt: string }
   opencode: { enabled: boolean; command: string }
   tools: Record<string, boolean>
+}
+
+export interface ChatSessionItem {
+  id: number
+  title: string
+  engine: string
+  messages: number
+  created_at: string
+  updated_at: string
+  preview: string
+}
+
+export interface ChatMessageItem {
+  id: number
+  role: 'user' | 'assistant'
+  content: string
+  reasoning: string
+  tools: Array<{ name: string; label: string; state: string; ok?: boolean; ms?: number; summary?: string; args?: Record<string, any> }>
+  error: string
+  engine: string
+  seconds: number
+  created_at: string
 }
 
 export interface AgentTool {
@@ -257,4 +299,52 @@ export interface AgentTool {
   category: string
   read_only: boolean
   enabled: boolean
+}
+
+// ---- 自动巡检 ----
+
+export interface AutomationKind {
+  key: string
+  label: string
+  description: string
+  icon: string
+}
+
+export interface AutomationItem {
+  id: number
+  name: string
+  kind: string
+  label: string
+  time_of_day: string
+  weekdays: number[]
+  enabled: boolean
+  next_run_at: string | null
+  last_run_at: string | null
+  last_status: string
+  last_summary: string
+  created_at: string
+}
+
+/** 巡检摘要卡：前后端统一的结构化产出 */
+export interface Digest {
+  ok?: boolean
+  kind: string
+  title: string
+  tone: 'ok' | 'warn' | 'bad' | 'info' | 'mute'
+  headline: string
+  metrics: Array<{ label: string; value: string; tone: string }>
+  table: { columns: string[]; rows: string[][]; truncated: number }
+  items: string[]
+  followup: string
+  generated_at: string
+}
+
+export interface AutomationRun {
+  id: number
+  automation_id: number
+  ran_at: string
+  trigger: string
+  status: string
+  summary: string
+  digest: Digest
 }

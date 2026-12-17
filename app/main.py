@@ -15,6 +15,7 @@ from fastapi.responses import JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import models, security, services
+from .agent import automation
 from .api import agent as agent_api
 from .api import pro
 from .api.routes import router
@@ -48,9 +49,13 @@ async def lifespan(app: FastAPI):
                                   note="系统初始化自动排产" + ("（演示数据）" if created else ""))
     finally:
         db.close()
+    automation.start_scheduler()
     log.info("startup complete version=%s auth_required=%s solver=%s",
              APP_VERSION, security.AUTH_REQUIRED, cpsat_available())
-    yield
+    try:
+        yield
+    finally:
+        automation.stop_scheduler()
 
 
 app = FastAPI(title=APP_NAME, version=APP_VERSION, lifespan=lifespan)

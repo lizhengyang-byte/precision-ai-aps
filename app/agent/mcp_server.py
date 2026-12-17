@@ -3,6 +3,8 @@
 运行（stdio，opencode 本地 MCP 用）：
     python -m app.agent.mcp_server
 
+环境变量 APS_AGENT_READONLY=1 时为只读模式：只列出、只允许只读工具。
+
 针对 mcp 2.x 低层 API：Server 构造时注入 on_list_tools / on_call_tool 回调，
 直接复用 tools.py 的 JSON Schema 作为 input_schema，保证与本地智能体循环一致。
 """
@@ -10,6 +12,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import sys
 from pathlib import Path
 
@@ -27,12 +30,18 @@ from .tools import TOOLS, TOOL_MAP, execute_tool  # noqa: E402
 log = logging.getLogger("aps.mcp")
 
 
+def readonly() -> bool:
+    """只读模式：由 opencode 客户端注入 APS_AGENT_READONLY=1 时只暴露只读工具。"""
+    return os.getenv("APS_AGENT_READONLY", "") == "1"
+
+
 async def _list_tools(ctx, params) -> types.ListToolsResult:
+    allow_write = not readonly()
     return types.ListToolsResult(
         tools=[
             types.Tool(name=t.name, description=t.description, input_schema=t.parameters)
             for t in TOOLS
-            if t.enabled()
+            if t.enabled() and (allow_write or t.read_only)
         ]
     )
 
@@ -47,7 +56,7 @@ async def _call_tool(ctx, params: types.CallToolRequestParams) -> types.CallTool
         )
     db = SessionLocal()
     try:
-        result = execute_tool(name, db, arguments)
+        result = execute_tool(name, db, arguments, allow_write=not readonly())
     finally:
         db.close()
     return types.CallToolResult(

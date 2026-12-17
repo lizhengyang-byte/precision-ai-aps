@@ -1,0 +1,171 @@
+/* =====================================================================
+   数智员工工作台：共享样式
+   布局尺寸、Markdown 正文、面板内通用小部件。颜色全部走 styles.css 的主题变量。
+   ===================================================================== */
+
+.agent-wb {
+  --rail-w: 264px;
+  --side-w: 372px;
+  --topbar-h: 48px;
+  --thread-w: 800px;
+  height: 100vh;
+  display: flex;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--ink);
+}
+
+/* ---- 顶栏 ---- */
+.wb-topbar {
+  height: var(--topbar-h); flex: none;
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--line-soft);
+  background: color-mix(in srgb, var(--panel) 60%, transparent);
+}
+.wb-title {
+  display: flex; align-items: center; gap: 8px; min-width: 0;
+  font-size: 12.5px; font-weight: 600; color: var(--text-bright);
+}
+.wb-title .wb-title-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wb-title .wb-title-sub { font-weight: 400; color: var(--text-4); font-size: 11px; flex: none; }
+.wb-actions { display: flex; align-items: center; gap: 4px; flex: none; }
+
+.wb-icon-btn {
+  width: 30px; height: 30px; border-radius: 8px; border: 1px solid transparent; background: transparent;
+  color: var(--text-3); cursor: pointer; display: grid; place-items: center; flex: none;
+  transition: color 0.15s ease, background 0.15s ease, border-color 0.15s ease, transform 0.12s var(--ease-out);
+}
+.wb-icon-btn:hover { color: var(--accent); background: var(--accent-wash); }
+.wb-icon-btn:active { transform: scale(0.93); }
+.wb-icon-btn.on { color: var(--accent); background: var(--accent-wash); border-color: var(--accent-ring); }
+
+.wb-back {
+  display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 11px; margin-left: 4px;
+  border-radius: 8px; border: 1px solid var(--line); background: var(--panel);
+  color: var(--text-2); font: inherit; font-size: 12px; font-weight: 500; cursor: pointer; white-space: nowrap;
+  transition: color 0.15s ease, border-color 0.15s ease, background 0.15s ease;
+}
+.wb-back:hover { color: var(--accent); border-color: var(--accent-ring); background: var(--accent-wash); }
+
+/* ---- 面板小标题 ---- */
+.wb-section-label {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  font-size: 10.5px; font-weight: 600; letter-spacing: 0.6px; color: var(--text-4);
+  padding: 0 6px; margin-bottom: 4px; user-select: none;
+}
+
+/* ---- 空状态 ---- */
+.wb-empty {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px;
+  padding: 40px 20px; text-align: center; color: var(--text-4); font-size: 12px; line-height: 1.7;
+}
+.wb-empty .wb-empty-ico {
+  width: 38px; height: 38px; border-radius: 12px; display: grid; place-items: center; margin-bottom: 4px;
+  color: var(--text-4); background: var(--deep); border: 1px solid var(--line-soft);
+}
+
+/* ---- 键盘键帽 ---- */
+.wb-kbd {
+  font-family: var(--mono); font-size: 10px; font-weight: 500; line-height: 1;
+  padding: 3px 5px; border-radius: 5px; color: var(--text-4);
+  background: var(--deep); border: 1px solid var(--line-soft);
+}
+
+/* ---- 旋转指示 ---- */
+.wb-spin {
+  width: 13px; height: 13px; flex: none; border-radius: 50%;
+  border: 2px solid currentColor; border-right-color: transparent;
+  animation: rotate 0.7s linear infinite;
+}
+
+/* =====================================================================
+   Markdown 正文（助手回复）
+   ===================================================================== */
+
+.md-body { font-size: 13.5px; line-height: 1.78; color: var(--ink); word-break: break-word; }
+.md-body > *:first-child { margin-top: 0; }
+.md-body > *:last-child { margin-bottom: 0; }
+.md-body p { margin: 0 0 10px; }
+.md-body h2, .md-body h3, .md-body h4, .md-body h5, .md-body h6 {
+  margin: 16px 0 7px; font-size: 13.5px; font-weight: 650; color: var(--text-bright); line-height: 1.5;
+  display: flex; align-items: center; gap: 7px;
+}
+.md-body h2::before, .md-body h3::before, .md-body h4::before {
+  content: ""; width: 3px; height: 0.92em; border-radius: 2px; background: var(--accent); flex: none;
+}
+.md-body ul, .md-body ol { margin: 0 0 10px; padding-left: 20px; }
+.md-body ul { list-style: disc; }
+.md-body ol { list-style: decimal; }
+.md-body li { margin: 3px 0; }
+.md-body li > ul, .md-body li > ol { margin: 3px 0 0; }
+.md-body li::marker { color: var(--text-4); }
+.md-body strong { font-weight: 650; color: var(--text-bright); }
+.md-body em { color: var(--text-2); }
+.md-body del { color: var(--text-4); }
+.md-body a { color: var(--accent); text-decoration: none; border-bottom: 1px solid var(--accent-ring); }
+.md-body a:hover { border-bottom-color: var(--accent); }
+.md-body code {
+  font-family: var(--mono); font-size: 11.5px; padding: 1px 5px; border-radius: 5px;
+  background: color-mix(in srgb, var(--accent) 10%, transparent); color: var(--code);
+}
+.md-body pre {
+  margin: 0 0 10px; padding: 11px 13px; border-radius: 10px; overflow-x: auto;
+  background: var(--deep); border: 1px solid var(--line-soft);
+}
+.md-body pre code { padding: 0; background: none; color: var(--text-2); font-size: 11.5px; line-height: 1.65; }
+.md-body blockquote {
+  margin: 0 0 10px; padding: 2px 0 2px 11px; border-left: 2px solid var(--accent-ring); color: var(--text-3);
+}
+.md-body hr { border: none; border-top: 1px solid var(--line-soft); margin: 12px 0; }
+.md-body .md-table {
+  margin: 0 0 10px; overflow-x: auto; border: 1px solid var(--line-soft); border-radius: 10px;
+  background: var(--panel);
+}
+.md-body table { width: 100%; border-collapse: collapse; font-size: 11.5px; }
+.md-body th, .md-body td { padding: 6px 9px; text-align: left; border-bottom: 1px solid var(--line-soft); white-space: nowrap; }
+.md-body th { color: var(--text-3); font-weight: 600; background: color-mix(in srgb, var(--accent) 6%, transparent); }
+.md-body tr:last-child td { border-bottom: none; }
+
+/* 紧凑版：思考过程、追问区等次级位置 */
+.md-body.sm { font-size: 12px; line-height: 1.7; color: var(--text-3); }
+
+/* 流式光标 */
+.md-caret {
+  display: inline-block; width: 2px; height: 1.05em; margin-left: 2px; vertical-align: -0.16em;
+  background: var(--accent); border-radius: 1px; animation: caret 1s steps(2, start) infinite;
+}
+@keyframes caret { 0%, 100% { opacity: 1; } 50% { opacity: 0; } }
+
+/* 打字点 */
+.wb-typing { display: inline-flex; gap: 5px; align-items: center; height: 20px; }
+.wb-typing i { width: 6px; height: 6px; border-radius: 50%; background: var(--text-3); animation: blink 1.2s infinite; }
+.wb-typing i:nth-child(2) { animation-delay: 0.2s; }
+.wb-typing i:nth-child(3) { animation-delay: 0.4s; }
+@keyframes blink { 0%, 60%, 100% { opacity: 0.3; transform: translateY(0); } 30% { opacity: 1; transform: translateY(-3px); } }
+
+/* =====================================================================
+   轻量弹出层（引擎选择、上下文选择、工具箱共用）
+   ===================================================================== */
+
+.wb-pop {
+  position: absolute; z-index: 40;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+  box-shadow: var(--shadow-pop); padding: 6px;
+}
+.wb-pop.up { bottom: calc(100% + 8px); left: 0; }
+.wb-pop.down { top: calc(100% + 8px); left: 0; }
+.wb-pop-title { font-size: 10.5px; font-weight: 600; color: var(--text-4); padding: 5px 8px 4px; letter-spacing: 0.4px; }
+.wb-pop-item {
+  display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 9px;
+  border: none; border-radius: 8px; background: transparent; color: var(--text-2);
+  font: inherit; font-size: 12.5px; text-align: left; cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+.wb-pop-item:hover { background: var(--hover); color: var(--text-bright); }
+.wb-pop-item.on { color: var(--accent); background: var(--accent-wash); }
+.wb-pop-item .wb-pop-desc { margin-left: auto; font-size: 10.5px; color: var(--text-4); }
+.wb-pop-item.on .wb-pop-desc { color: var(--accent); }
+
+/* 数值强调 */
+.wb-num { font-variant-numeric: tabular-nums; }

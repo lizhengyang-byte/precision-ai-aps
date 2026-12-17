@@ -1,19 +1,25 @@
-import { createApp } from 'vue'
-import { createPinia } from 'pinia'
-import 'uno.css'
-import './styles.css'
-import App from './App.vue'
-import { router } from './router'
-import { useThemeStore } from './stores/theme'
-import { tip } from './directives/tip'
+import { createApp } from 'vue';
+import { setupLoading, setupNProgress } from './plugins';
+import { setupStore } from './store';
+import { setupRouter } from './router';
+import App from './App.vue';
+import 'uno.css';
+import './styles/css/global.css';
+import './styles.css';
 
-const app = createApp(App)
-const pinia = createPinia()
-app.use(pinia)
-app.use(router)
-app.directive('tip', tip)
+async function setupApp() {
+  // 启动加载屏（挂载前写入 #app，按本地主题设置预置颜色，避免闪烁）
+  setupLoading();
 
-// 挂载前应用主题（亮/暗 + 主色），避免闪烁
-useThemeStore(pinia).init()
+  setupNProgress();
 
-app.mount('#app')
+  const app = createApp(App);
+
+  setupStore(app);
+
+  await setupRouter(app);
+
+  app.mount('#app');
+}
+
+setupApp();

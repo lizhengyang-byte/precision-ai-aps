@@ -77,10 +77,106 @@ export const api = {
 
   aiConfig: () => http.get('/api/ai/config'),
   saveAiConfig: (cfg: Record<string, any>) => http.put('/api/ai/config', cfg),
-  testAiConfig: (message?: string) => http.post('/api/ai/config/test', { message }),
+  testAiConfig: (payload: Record<string, any> = {}) => http.post('/api/ai/config/test', payload),
+  activateSource: (id: string) => http.post(`/api/ai/sources/${id}/activate`),
   agentTools: () => http.get('/api/ai/tools'),
   agentRun: (message: string, history: any[] = []) => http.post('/api/ai/run', { message, history }),
   agentChat: (message: string, sessionId: string | null = null) =>
     http.post('/api/ai/agent/chat', { message, session_id: sessionId }, { timeout: 300000 }),
   agentOpencodeExport: () => http.post('/api/ai/opencode/export'),
+
+  chatSessions: () => http.get('/api/ai/chat/sessions'),
+  chatSession: (id: number) => http.get(`/api/ai/chat/sessions/${id}`),
+  deleteChatSession: (id: number) => http.delete(`/api/ai/chat/sessions/${id}`),
+
+  kpi: () => http.get('/api/kpi'),
+
+  automationKinds: () => http.get('/api/ai/automations/kinds'),
+  automations: () => http.get('/api/ai/automations'),
+  createAutomation: (payload: Record<string, any>) => http.post('/api/ai/automations', payload),
+  updateAutomation: (id: number, payload: Record<string, any>) => http.patch(`/api/ai/automations/${id}`, payload),
+  deleteAutomation: (id: number) => http.delete(`/api/ai/automations/${id}`),
+  runAutomation: (id: number) => http.post(`/api/ai/automations/${id}/run`),
+  automationRuns: (id: number, limit = 20) => http.get(`/api/ai/automations/${id}/runs`, { params: { limit } }),
+}
+
+// ---- 数智员工流式对话（SSE） ----
+
+export interface AgentEvent {
+  type: 'start' | 'session' | 'status' | 'reasoning' | 'delta' | 'tool' | 'error' | 'done'
+  [key: string]: any
+}
+
+export interface AgentStreamOptions {
+  sessionId?: string | null
+  chatId?: number | null
+  history?: Array<{ role: string; content: string }>
+  engine?: string
+  /** 权限模式：read 只读（不给模型写工具）/ write 可执行 */
+  mode?: 'read' | 'write'
+  signal?: AbortSignal
+  onEvent: (event: AgentEvent) => void
+}
+
+/**
+ * 调用 POST /api/ai/agent/chat/stream 并逐条消费 SSE 事件。
+ * 事件协议见 app/agent/events.py：start / status / reasoning / delta / tool / error / done。
+ */
+export async function agentChatStream(message: string, opts: AgentStreamOptions): Promise<void> {
+  const token = tokenStore.get()
+  const res = await fetch('/api/ai/agent/chat/stream', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    body: JSON.stringify({
+      message,
+      session_id: opts.sessionId ?? null,
+      chat_id: opts.chatId ?? null,
+      history: opts.history ?? [],
+      engine: opts.engine ?? 'auto',
+      mode: opts.mode ?? 'write',
+    }),
+    signal: opts.signal,
+  })
+
+  if (res.status === 401) {
+    tokenStore.clear()
+    if (!location.hash.includes('/login')) location.hash = '#/login'
+  }
+  if (!res.ok || !res.body) {
+    let detail = `请求失败（${res.status}）`
+    try {
+      const data = await res.json()
+      if (data?.detail) detail = String(data.detail)
+    } catch {
+      /* 非 JSON 响应，保留默认文案 */
+    }
+    throw new Error(detail)
+  }
+
+  const reader = res.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    buffer += decoder.decode(value, { stream: true })
+    let idx: number
+    while ((idx = buffer.indexOf('\n\n')) >= 0) {
+      const frame = buffer.slice(0, idx)
+      buffer = buffer.slice(idx + 2)
+      for (const line of frame.split('\n')) {
+        if (!line.startsWith('data:')) continue
+        const raw = line.slice(5).trim()
+        if (!raw) continue
+        try {
+          opts.onEvent(JSON.parse(raw) as AgentEvent)
+        } catch {
+          /* 忽略半截/非法帧 */
+        }
+      }
+    }
+  }
 }

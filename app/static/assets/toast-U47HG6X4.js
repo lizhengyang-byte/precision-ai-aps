@@ -1,0 +1,1 @@
+function r(o,s="default",t=[]){const n=o.$slots[s];return n===void 0?t:n()}function e(o,s="info"){const t=window.$message;if(!t){console.warn("[toast] window.$message 未就绪：",o);return}s==="success"?t.success(o):s==="error"?t.error(o):t.info(o)}export{r as g,e as t};

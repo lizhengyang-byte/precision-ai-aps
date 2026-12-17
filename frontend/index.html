@@ -3,15 +3,27 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>精密加工 AI 智能排产与进度管控</title>
+    <meta name="color-scheme" content="light dark" />
+    <title>%VITE_APP_TITLE%</title>
     <link rel="icon" href="data:," />
     <script>
-      // 首帧前应用主题，避免亮/暗闪烁
-      try {
-        var m = localStorage.getItem('aps_theme_mode') || 'dark'
-        document.documentElement.dataset.theme = m
-        document.documentElement.style.colorScheme = m
-      } catch (e) {}
+      // 首帧前应用主题，避免亮/暗闪烁。
+      // 新设置存在 APS_themeSettings（VITE_STORAGE_PREFIX + 键名），旧版存在 aps_theme_mode。
+      ;(function () {
+        try {
+          var dark = false
+          var raw = localStorage.getItem('APS_themeSettings')
+          if (raw) {
+            var scheme = JSON.parse(raw).themeScheme
+            // 跟随系统时首帧无法确定，保持亮色，由主题 store 挂载后立即纠正
+            dark = scheme === 'dark'
+          } else {
+            var legacy = localStorage.getItem('aps_theme_mode')
+            if (legacy === 'dark') dark = true
+          }
+          if (dark) document.documentElement.classList.add('dark')
+        } catch (e) {}
+      })()
     </script>
   </head>
   <body>

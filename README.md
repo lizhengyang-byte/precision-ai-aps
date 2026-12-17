@@ -8,7 +8,7 @@
 
 **v1.1 生产化基线**：在原型基础上补齐了账号与 RBAC、计划“提交—审批—发布—回滚”状态机、全量审计、派工单、OEE 与 7 天产能负荷、冻结窗口（默认 120 分钟）、逾期订单自动加权、健康检查/指标端点、PostgreSQL 与容器化部署、GitHub Actions CI（lint + 测试 + 镜像冒烟）。目标不是能演示，而是能在车间连续运行。
 
-**v2 对齐真实车间（一木乐业）**：演示数据替换为真实台账（34 台设备 / 32 名人员 / 真实编号 YM-SC-CNC03…）；求解模型新增**设备优先等级与补位**（三轴首选三轴、不足时四轴/五轴补位）、**一人多机看管比**（CP-SAT AddCumulative，同一人同时看管多台设备）、**双口径交期**（客户要求 vs 内部承诺）、**三段冻结 + 最小扰动重排**、**双日历**（设备 24H×6 天、人员每日 04:00–08:00 无人窗口）、**交期可行性测算**（无限产能秒级预警）、**三级交期预警**（红 3 天 / 黄 7 天 / 橙齐套）、**Excel 导入导出与生产编号**、**车间电子屏**与**工位报工即采工时**。
+**v2 对齐真实车间（一木乐业）**：演示数据替换为真实台账（34 台设备 + 1 个质检工位 / 32 名人员 / 真实编号 YM-SC-CNC03…）；求解模型新增**设备优先等级与补位**（三轴首选三轴、不足时四轴/五轴补位）、**一人多机看管比**（CP-SAT AddCumulative，同一人同时看管多台设备）、**双口径交期**（客户要求 vs 内部承诺）、**三段冻结 + 最小扰动重排**、**双日历**（设备 24H×6 天、人员每日 04:00–08:00 无人窗口）、**交期可行性测算**（无限产能秒级预警）、**三级交期预警**（红 3 天 / 黄 7 天 / 橙齐套）、**Excel 导入导出与生产编号**、**车间电子屏**与**工位报工即采工时**。
 
 ![AI 排产甘特图](docs/images/gantt-demo.svg)
 
@@ -37,36 +37,40 @@
 - **交付风险雷达 + 三级预警**：逐单给出计划完工、双口径交期余量、风险等级与主因；交期前 7 天黄 / 3 天红 / 齐套前 3 天橙。
 - **自然语言调度**： “YM-SC-CNC03 故障停机 4 小时，重新排产”“YM2512-0001 加急”——规则解析为主，可选大模型兜底。
 - **事件驱动重排 + 最小扰动**：故障、缺勤、插单、批量变更写入事件表，自动生成新版本并输出“哪些工序改了、改到哪里”的版本差异；三段冻结控制扰动范围。
-- **进度管控看板**：设备甘特图（按车间/轴型分组）、订单双口径交期、报工、良品/报废、任务完成率，全部来自同一份排产版本。
-- **工位报工与电子屏**：点击工序条报工（良品/报废/实际工时），车间电子屏 30 秒自动刷新。
+- **进度管控看板**：6 项 KPI（数字滚动、环形进度、最近 12 个版本趋势线）、三级交期预警、设备甘特图（按车间分带、「现在」线、冻结锚点、三档缩放预设）、策略建议/风险雷达/自然语言调度、订单双口径交期与设备/技能/版本明细，全部来自同一份排产版本。
+- **工位报工与电子屏**：点击甘特图工序条即弹出报工窗（良品/报废/实际工时，超报当场拦截），车间电子屏 30 秒自动刷新。
 - **Excel 导入导出**：在制订单唯一交换格式，含生产编号自动生成与必填/枚举/日期校验。
-- **数智员工（AI Agent）**：全局可开合的对话侧边栏（下达指令组织生产）、opencode 作为对话引擎（替代原生智能体循环）、本地智能体循环兜底、CLI 控制系统、前端配置页（LLM 密钥/模型/工具开关一键配置）。
-- **计划治理**：任何重排都先落“草稿”，经提交、审批后才能发布到车间；发布旧版本自动归档，回滚以克隆新版本实现，历史不可篡改。
+- **数智员工（AI Agent）**：独立全屏工作台 `/agent`（菜单、顶栏按钮或 `Ctrl+K` 进入），三栏 = 会话与工具箱 / 对话 / 执行轨迹 + 产出卡片；**SSE 流式输出**（正文增量 + 工具进度芯片 + 随时停止），内置智能体循环（token 级流式）与 opencode（片段级流式、多轮会话）双引擎可切换；支持 **@ 引用上下文**、**只读 / 可执行权限模式**（默认只读）与**自动巡检**；另有 CLI 控制系统与前端配置页（LLM 密钥/模型/工具开关一键配置）。
+- **计划治理**：任何重排都先落“草稿”，经提交、审批后才能发布到车间（审批页带流程步骤条与审批轨迹）；发布旧版本自动归档，回滚以克隆新版本实现，历史不可篡改。
 - **账号与权限**：admin / planner / operator / viewer 四类角色，PBKDF2 口令散列 + JWT，登录失败锁定，全部写操作落审计表。
-- **Soybean Admin 风格前端**：Vue3 + Vite + UnoCSS + Pinia + ECharts，可折叠侧边栏 + 顶栏 + 多页签标签栏，亮/暗双主题与主题色一键切换，默认工业暗色风。
+- **Soybean Admin 风格前端**：Vue3 + Vite + UnoCSS + Pinia + Naive UI + ECharts，可折叠侧边栏（滑动指示条）+ 顶栏 + 多页签标签栏，亮/暗双主题与主题色一键切换（圆形扩散过渡，图表同步重绘，默认亮色 + 靛蓝，四套预设可切换），骨架屏 + 分级入场。
 
 ### 界面一览
 
 | 页面 | 用途 |
 |---|---|
-| 排产看板 | 设备甘特图（按车间/轴型分组）、订单双口径交期、三级预警、风险雷达、策略建议、AI 对话 |
+| 排产看板 | KPI、三级预警、设备甘特图（按车间分带）、策略建议、风险雷达、自然语言调度、订单双口径交期 |
 | 派工 · OEE | 当日派工单、设备/整体 OEE、未来 7 天产能负荷 |
-| 车间电子屏 | 大屏循环展示，30 秒自动刷新 |
-| 数智员工对话侧边栏 | 全局可开合，右下角点开即聊，下达排产/查交期/报工/登记异常指令 |
-| 账号与审批 | 账号、角色、计划审批、审计流水 |
-| AI 配置页（/ai） | LLM 密钥/模型/工具开关/opencode 一键配置 |
+| 车间电子屏 | 大屏展示 KPI、三级预警与工序进度，30 秒自动刷新 |
+| 数智员工工作台（/agent） | 独立全屏三栏：会话与工具箱 / 流式对话 / 执行轨迹 + 产出卡片；只读·可执行切换、@ 引用上下文、自动巡检 |
+| 账号与审批 | 账号、角色、计划审批（流程步骤条 + 审批轨迹）、审计流水 |
+| AI 配置页（/ai） | LLM 密钥/模型/工具开关（按分类分组）/opencode 一键配置 |
 
 **界面截图**：
 
 | 登录页 | 排产看板 |
 |---|---|
 | ![登录页](docs/images/login.png) | ![排产看板](docs/images/dashboard.png) |
-| **派工 · OEE** | **车间电子屏** |
-| ![派工 · OEE](docs/images/dispatch.png) | ![车间电子屏](docs/images/kiosk.png) |
-| **数智员工对话侧边栏** | **账号与审批** |
-| ![数智员工对话侧边栏](docs/images/chat-sidebar.png) | ![账号与审批](docs/images/admin.png) |
-| **AI 配置页** |  |
-| ![AI 配置页](docs/images/ai-config.png) |  |
+| **甘特图特写（车间分带 · 现在线 · 冻结锚点）** | **点击工序条即报工** |
+| ![甘特图特写](docs/images/gantt.png) | ![工序报工弹窗](docs/images/report-modal.png) |
+| **亮色主题** | **主题面板（亮暗 · 主题色 · 预设）** |
+| ![亮色主题看板](docs/images/dashboard-light.png) | ![主题面板](docs/images/theme-panel.png) |
+| **侧边栏折叠态** | **派工 · OEE** |
+| ![侧边栏折叠态](docs/images/sidebar-collapsed.png) | ![派工 · OEE](docs/images/dispatch.png) |
+| **车间电子屏** | **数智员工工作台** |
+| ![车间电子屏](docs/images/kiosk.png) | ![数智员工工作台](docs/images/agent-workbench.png) |
+| **账号与审批** | **AI 配置页** |
+| ![账号与审批](docs/images/admin.png) | ![AI 配置页](docs/images/ai-config.png) |
 
 ## 3. 系统架构
 
@@ -136,7 +140,7 @@ python scripts/demo.py --plot
 测试：
 
 ```bash
-pytest -q        # 20 项：引擎约束、API、AI、鉴权/RBAC、计划状态机、OEE/派工/健康检查
+pytest -q        # 44 项：引擎约束、API、AI、数智员工（流式对话、opencode 事件归一化、多源路由、会话历史）、鉴权/RBAC、计划状态机、OEE/派工/健康检查
 ruff check app tests scripts
 ```
 
@@ -158,9 +162,9 @@ npm run build        # 构建产物输出到 ../app/static，由 FastAPI 托管
 1. 每道工序恰好选择一组满足“设备能力矩阵 + 精度等级 + 人员技能等级”的组合；
 2. 同一设备在同一时刻只能执行一道工序（NoOverlap）；同一人员同时看管台数不超过看管比（CP-SAT `AddCumulative`，一人多机）；
 3. 同一订单按工艺路线严格先后（\(s_{i,k+1} \ge e_{i,k}\)）；
-4. 工序必须完整落在同一班次内，不跨夜、不跨休息日；
+4. 工序必须完整落在同一工作日段内，不跨周日（设备日历 24H×6 天，跨夜不停）；
 5. 设备故障、保养、人员缺勤、每日 04:00–08:00 无人窗口以不可用区间参与资源互斥；
-6. 已开工/已完工工序硬冻结；未来 2–7 天半冻结（只平移不换机）；五轴仅高级人员。
+6. 已开工/已完工及冻结窗口内工序硬冻结；冻结窗口外至未来 7 天半冻结（只平移不换机）；五轴仅高级人员。
 
 **目标函数**（加权拖期 + 完工跨度 + 流程时间 + 设备补位罚项 + 最小扰动罚项）：
 
@@ -188,9 +192,16 @@ min  100 · Σ_o w_o · T_o   +   2 · C_max   +   Σ_i s_i
 
 在排产内核之上封装了一个可自动「排班排产、控制产能、优化生产链路」的数智员工，三层能力共用同一份**工具注册表**（`app/agent/tools.py`，15 个工具：排产/主数据/交期/三级预警/风险雷达/KPI/报工/事件/产能/OEE/派工/策略）：
 
-- **前端对话侧边栏**（`ChatSidebar.vue`，全局可开合）：右下角「数智员工」悬浮按钮点开即聊，直接下达「排产 / 查交期 / 报工 / 登记异常」等指令组织生产；多轮会话连续（`session_id`），车间电子屏（kiosk）下自动隐藏。后端走 `POST /api/ai/agent/chat`，由 opencode 驱动。
-- **opencode 落地**（`app/agent/opencode_client.py` + `mcp_server.py` + `opencode.json` + `AGENTS.md`）：opencode 以子进程方式运行，作为数智员工对话引擎（**替代原生智能体循环**），并把同一套工具以 MCP（Model Context Protocol）暴露给 opencode（本地 stdio）。`opencode.json` 用 `@ai-sdk/openai-compatible` 接任意 OpenAI 兼容大模型，`permission` 收紧为只读 + 排产工具。
-- **本地智能体循环**（`app/agent/loop.py`，兜底）：OpenAI 工具调用协议，`POST /api/ai/run`，配好 `LLM_API_KEY` 即可用、不依赖 opencode；opencode 不可用时的回退路径。
+- **前端工作台**（`frontend/src/agent/`，独立全屏三栏页 `/agent`，仅 admin / planner）：左栏会话与工具箱，中栏对话，右栏执行轨迹 + 产出卡片；入口是菜单「数智员工」、顶栏按钮或 `Ctrl+K`。直接下达「排产 / 查交期 / 报工 / 登记异常」等指令组织生产，多轮会话连续。后端走 `POST /api/ai/agent/chat/stream`（SSE **流式输出**）：正文边生成边渲染，工具调用以芯片实时出现，生成中可随时停止，输入框可切换对话引擎。
+  - **@ 引用上下文**：输入框「+」把订单 / 设备 / 人员 / 当前版本挂到这一轮提问上，芯片随消息一起发给模型并落库。
+  - **权限模式**：默认只读（只能查询与分析），需要排产、报工、登记异常时切到「可执行」；只读时模型拿不到写工具，强行调用也不会落库。
+  - **自动巡检**：按计划时间自动跑只读检查（预警、雷达、产能、可行性、KPI、派工、OEE、策略），不调大模型、不改数据，结果压成摘要卡，可一键在对话中追问。
+- **会话历史**（`app/agent/history.py` + `chat_sessions` / `chat_messages`）：每轮对话自动落库、按账号隔离；工作台左栏可列出、还原、续接与删除会话，还原时连推理链、工具调用与轨迹一起回来。
+- **多 API 源与路由**（`app/ai/config_store.py`）：配置页可维护多套连接参数，填完点「确定」即生效；「设为主用」一键切换，主用不可用时自动切备用（流式过程会提示切换）；旧 `llm` 结构保留并镜像当前主用源。
+- **流式事件协议**（`app/agent/events.py`，前后端单一事实源）：`start` / `status` / `reasoning` / `delta` / `tool` / `error` / `done`；两个引擎都归一化成这套事件，前端只认事件不认引擎。
+- **内置智能体循环**（`app/agent/loop.py`，默认引擎）：OpenAI 工具调用协议 + `stream=true`，正文按 token 增量吐出；网关不支持流式时自动回退到一次性调用。`POST /api/ai/run` 是一次性返回版本。
+- **opencode 落地**（`app/agent/opencode_http.py` + `opencode_client.py` + `mcp_server.py` + `opencode.json` + `AGENTS.md`）：优先拉起 `opencode serve`，用 HTTP API 发提示词、订阅 `/event` 事件流，`message.part.delta` 即 **token 级增量**，多轮 `session_id` 连续；服务端不可用时回退 `opencode run --auto --format json` 子进程（片段级）。同一套工具以 MCP（Model Context Protocol）暴露给 opencode（本地 stdio）。`opencode.json` 用 `@ai-sdk/openai-compatible` 接任意 OpenAI 兼容大模型，`permission` 收紧为只读 + 排产工具。
+- **引擎选择**（`app/agent/stream.py`）：`engine=auto|local|opencode`，默认自动（优先内置循环，opencode 不可用时降级）；未配置 `LLM_API_KEY` 时走规则兜底，返回配置指引 + 确定性指令解析。
 - **CLI 控制系统**（`python -m app.cli`）：终端直接驱动排产内核，无需起 Web 服务。`solve` / `master` / `feasibility` / `warnings` / `radar` / `kpi` / `schedule` / `versions` / `diff` / `report` / `event` / `capacity` / `oee` / `dispatch` / `advice`，以及 `config get/set/test`、`agent ask` / `agent opencode` / `agent export-opencode` / `agent tools`。
 - **前端配置页**（`/ai`，仅 admin）：一键配置 LLM（base_url / api_key / 模型 / 温度 / 超时）、工具开关、opencode，含「测试连接」「试运行」「生成 opencode.json」。
 
@@ -227,11 +238,14 @@ python -m app.cli agent opencode "帮我排一次产"   # 交给 opencode
 | GET | `/api/kpi` | 交期、拖期、利用率、进度 |
 | GET | `/api/ai/advice` | AI 策略建议 |
 | GET | `/api/ai/radar` | 交付风险雷达 |
-| GET/PUT | `/api/ai/config` | 数智员工配置（LLM 密钥/模型/工具开关，密钥打码） |
-| POST | `/api/ai/config/test` | 测试 LLM 连通性 |
+| GET/PUT | `/api/ai/config` | 数智员工配置（多 API 源 + 路由 + 智能体 + 工具开关，读取时密钥打码，写入仅 admin） |
+| POST | `/api/ai/config/test` | 测试 LLM 连通性（可指定某个源或未保存的连接参数） |
+| POST | `/api/ai/sources/{id}/activate` | 一键切换主用 API 源 |
 | GET | `/api/ai/tools` | 数智员工工具列表 |
-| POST | `/api/ai/run` | 运行本地智能体（OpenAI 工具调用，兜底） |
-| POST | `/api/ai/agent/chat` | 数智员工对话（opencode，多轮 `session_id` 连续） |
+| POST | `/api/ai/run` | 运行内置智能体（一次性返回） |
+| POST | `/api/ai/agent/chat` | 数智员工对话（一次性返回，多轮 `session_id` 连续） |
+| POST | `/api/ai/agent/chat/stream` | 数智员工**流式对话**（SSE，`engine` 取 auto / local / opencode，传 `chat_id` 续接历史会话） |
+| GET/DELETE | `/api/ai/chat/sessions` · `/api/ai/chat/sessions/{id}` | 会话历史列表 / 详情 / 删除（按账号隔离） |
 | POST | `/api/ai/opencode/export` | 生成 opencode.json + AGENTS.md |
 | POST | `/api/ai/chat` | 自然语言调度指令（确定性解析） |
 | POST | `/api/auth/login` | 登录换取 JWT（失败 5 次锁定 60 秒） |
@@ -249,10 +263,10 @@ python -m app.cli agent opencode "帮我排一次产"   # 交给 opencode
 示例：
 
 ```bash
-# 数智员工对话（opencode，多轮可回传 session_id 续接）
-curl -X POST localhost:8000/api/ai/agent/chat -H 'Content-Type: application/json' \
+# 数智员工流式对话（SSE：start / status / delta / tool / done 逐条推送）
+curl -N -X POST localhost:8000/api/ai/agent/chat/stream -H 'Content-Type: application/json' \
   -H 'Authorization: Bearer <JWT>' \
-  -d '{"message":"现在最该担心哪张订单？帮我用交期优先排一次产"}'
+  -d '{"message":"现在最该担心哪张订单？帮我用交期优先排一次产","engine":"auto"}'
 
 # 确定性自然语言调度（无需大模型）
 curl -X POST localhost:8000/api/ai/chat -H 'Content-Type: application/json' \
@@ -272,11 +286,11 @@ precision-ai-aps/
 │   ├── services.py          # 建 Problem、求解、落版本、版本差异、三段冻结
 │   ├── feasibility.py       # 交期可行性测算（无限产能）
 │   ├── excel_io.py          # Excel 导入/导出 + 生产编号生成
-│   ├── seed.py              # 一木乐业演示车间（34 台设备 / 32 人）
+│   ├── seed.py              # 一木乐业演示车间（34 台设备 + 1 质检工位 / 32 人）
 │   ├── cli.py               # 数智员工 CLI 控制系统（python -m app.cli）
 │   ├── engine/              # 日历、领域模型、CP-SAT、启发式、指标
 │   ├── ai/                  # 策略推荐、风险雷达与三级预警、指令解析、LLM、配置存储
-│   ├── agent/               # 数智员工：工具注册表/智能体循环/MCP 桥接/opencode 生成
+│   ├── agent/               # 数智员工：工具注册表/流式事件协议/智能体循环/引擎编排/MCP 桥接/opencode
 │   ├── api/routes.py        # 排产/主数据/报工/可行性/预警/Excel 接口
 │   ├── api/pro.py           # 鉴权、账号、计划治理、派工/OEE/审计接口
 │   ├── api/agent.py         # AI 配置读写、连接测试、智能体运行接口

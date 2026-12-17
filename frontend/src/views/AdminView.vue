@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, h, onMounted, ref } from 'vue'
 import { api, apiError } from '../api'
-import { useAuthStore } from '../stores/auth'
-import { useDataStore } from '../stores/data'
+import { useAuthStore } from '@/store/modules/auth'
+import { useDataStore } from '@/store/modules/data'
 import { toast } from '../toast'
 import { fmt, pct, num } from '../utils'
-import Pill from '../components/Pill.vue'
-import AppIcon from '../components/common/AppIcon.vue'
+import { NTag } from 'naive-ui'
+import { toneType } from '@/utils/tone'
 
 const auth = useAuthStore()
 const data = useDataStore()
@@ -111,33 +111,65 @@ async function createUser() {
 
 const ROLE_LABEL: Record<string, string> = { admin: '管理员', planner: '计划员', operator: '操作工', viewer: '访客' }
 
+/* =====================================================================
+   以下为 Naive UI 表格列与渲染辅助（仅样式层，不改变任何数据流/逻辑）
+   ===================================================================== */
+
+/** 状态 -> Naive UI 语义色（NTag / NTimeline 共用） */
+const statusType = (s?: string): 'default' | 'success' | 'warning' | 'info' | 'error' =>
+  s === 'published' ? 'success' : s === 'submitted' ? 'warning' : s === 'approved' ? 'info' : s === 'rejected' ? 'error' : 'default'
+
+const roleTone = (role: string): 'bad' | 'info' | 'mute' =>
+  role === 'admin' ? 'bad' : role === 'planner' ? 'info' : 'mute'
+
+const roleOptions = [
+  { label: '管理员', value: 'admin' },
+  { label: '计划员', value: 'planner' },
+  { label: '操作工', value: 'operator' },
+  { label: '访客', value: 'viewer' },
+]
+
+const monoCell = (text: any) => h('span', { style: { color: 'var(--code)', fontWeight: '600' } }, text)
+
+const userColumns: any[] = [
+  { title: '账号', key: 'username', width: 130, render: (row: any) => monoCell(row.username) },
+  { title: '姓名', key: 'full_name', render: (row: any) => row.full_name || '—' },
+  { title: '角色', key: 'role', width: 90, render: (row: any) => h(NTag, { type: toneType(roleTone(row.role)), size: 'small', round: true, bordered: false }, { default: () => ROLE_LABEL[row.role] || row.role }) },
+  { title: '状态', key: 'active', width: 80, render: (row: any) => h(NTag, { type: toneType(row.active ? 'ok' : 'mute'), size: 'small', round: true, bordered: false }, { default: () => (row.active ? '启用' : '停用') }) },
+  { title: '最近登录', key: 'last_login', render: (row: any) => fmt(row.last_login) },
+]
+
+const auditColumns: any[] = [
+  { title: '时间', key: 'created_at', width: 150, render: (row: any) => fmt(row.created_at) },
+  { title: '操作人', key: 'actor', width: 120, render: (row: any) => row.actor || '—' },
+  { title: '角色', key: 'role', width: 90, render: (row: any) => h(NTag, { type: toneType('mute'), size: 'small', round: true, bordered: false }, { default: () => ROLE_LABEL[row.role] || row.role }) },
+  { title: '动作', key: 'action', width: 140, render: (row: any) => monoCell(row.action) },
+  { title: '对象', key: 'target', render: (row: any) => row.target || '—' },
+]
+
 onMounted(load)
 </script>
 
 <template>
-  <div class="admin">
-    <!-- 计划审批 -->
-    <section class="card reveal" style="--i: 0">
-      <div class="card-head">
-        <h2>计划审批与发布</h2>
-        <Pill :tone="currentVersion.status === 'published' ? 'ok' : currentVersion.status === 'submitted' ? 'warn' : currentVersion.status === 'approved' ? 'info' : currentVersion.status === 'rejected' ? 'bad' : 'mute'">
-          {{ statusLabel[currentVersion.status] || currentVersion.status || '未排产' }}
-        </Pill>
-      </div>
+  <NSpace vertical :size="16" class="admin">
+    <!-- 计划审批与发布 -->
+    <NCard :bordered="false" class="card-wrapper">
+      <template #header>
+        <div class="pane-head">
+          <h2>计划审批与发布</h2>
+          <NTag size="small" :bordered="false" :type="statusType(currentVersion.status)">
+            {{ statusLabel[currentVersion.status] || currentVersion.status || '未排产' }}
+          </NTag>
+        </div>
+      </template>
+
       <div class="plan-body">
-        <!-- 流程步骤条 -->
-        <ol class="flow">
-          <li
-            v-for="(f, i) in FLOW"
-            :key="f.key"
-            class="flow-step"
-            :class="{ done: i < flowIndex, current: i === flowIndex }"
-          >
-            <span class="flow-dot"><AppIcon :name="i < flowIndex ? 'check' : f.icon" :size="14" /></span>
-            <span class="flow-label">{{ f.label }}</span>
-            <span v-if="i < FLOW.length - 1" class="flow-line"><i :style="{ width: i < flowIndex ? '100%' : '0%' }"></i></span>
-          </li>
-        </ol>
+        <!-- 审批流程步骤条 -->
+        <div class="flow-band">
+          <NSteps :current="flowIndex" size="small">
+            <NStep v-for="f in FLOW" :key="f.key" :title="f.label" />
+          </NSteps>
+        </div>
 
         <div class="plan-meta">
           <div class="meta-item"><span>当前版本</span><b>#{{ currentVersion.id || '-' }}</b></div>
@@ -148,140 +180,132 @@ onMounted(load)
         </div>
 
         <div class="actions">
-          <button
+          <NButton
             v-for="a in allowedActions"
             :key="a.key"
-            class="btn"
-            :class="a.danger ? 'danger' : 'primary'"
+            :type="a.danger ? 'error' : 'primary'"
+            :loading="acting === a.key"
             :disabled="!!acting"
             @click="act(a.key)"
           >
-            <span v-if="acting === a.key" class="spin"></span>
-            <AppIcon v-else :name="a.icon" :size="14" />
+            <template #icon><SvgIcon v-if="acting !== a.key" :icon="a.icon" class="text-14px" /></template>
             {{ a.label }}
-          </button>
-          <span v-if="!allowedActions.length" class="no-action"><AppIcon name="info" :size="14" />当前状态无可执行操作</span>
+          </NButton>
+          <span v-if="!allowedActions.length" class="no-action"><SvgIcon icon="info" class="text-14px" />当前状态无可执行操作</span>
         </div>
 
         <div class="rollback">
-          <select v-model="rollbackId" class="input rollback-select">
-            <option :value="null" disabled>选择要回滚到的历史版本…</option>
-            <option v-for="v in rollbackTargets" :key="v.id" :value="v.id">
-              #{{ v.id }} · {{ fmt(v.created_at) }} · {{ v.strategy }} · 按期率 {{ pct(v.metrics?.kpis?.on_time_rate) }}
-            </option>
-          </select>
-          <button class="btn danger" :disabled="rolling || !rollbackId" @click="rollback">
-            <span v-if="rolling" class="spin"></span>
-            <AppIcon v-else name="history" :size="14" />回滚（克隆为新版本）
-          </button>
+          <NSelect
+            v-model:value="rollbackId"
+            class="rollback-select"
+            clearable
+            placeholder="选择要回滚到的历史版本…"
+            :options="rollbackTargets.map((v) => ({ label: `#${v.id} · ${fmt(v.created_at)} · ${v.strategy} · 按期率 ${pct(v.metrics?.kpis?.on_time_rate)}`, value: v.id }))"
+          />
+          <NButton type="error" :loading="rolling" :disabled="!rollbackId" @click="rollback">
+            <template #icon><SvgIcon v-if="!rolling" icon="history" class="text-14px" /></template>
+            回滚（克隆为新版本）
+          </NButton>
         </div>
 
         <div v-if="history.length" class="history">
-          <div class="block-title"><AppIcon name="route" :size="13" />审批轨迹</div>
-          <div class="tl">
-            <div v-for="(h, i) in history" :key="i" class="tl-item reveal" :style="{ '--i': i }">
-              <div class="tl-rail">
-                <div class="dot" :class="h.status"></div>
-                <span v-if="i < history.length - 1" class="tl-line"></span>
-              </div>
-              <div class="tl-meta">
-                <span class="tl-status">{{ statusLabel[h.status] || h.status }}</span>
-                <span class="tl-actor"><AppIcon name="user" :size="12" />{{ h.actor }}</span>
-                <span class="tl-time">{{ fmt(h.created_at) }}</span>
-                <span v-if="h.note" class="tl-note">{{ h.note }}</span>
-              </div>
-            </div>
-          </div>
+          <div class="block-title"><SvgIcon icon="route" class="text-13px" />审批轨迹</div>
+          <NTimeline class="tl">
+            <NTimelineItem v-for="(h, i) in history" :key="i" :type="statusType(h.status)">
+              <template #header>
+                <div class="tl-head">
+                  <span class="tl-status">{{ statusLabel[h.status] || h.status }}</span>
+                  <span class="tl-actor"><SvgIcon icon="user" class="text-12px" />{{ h.actor }}</span>
+                  <span class="tl-time">{{ fmt(h.created_at) }}</span>
+                </div>
+              </template>
+              <span v-if="h.note" class="tl-note">{{ h.note }}</span>
+            </NTimelineItem>
+          </NTimeline>
         </div>
       </div>
-    </section>
+    </NCard>
 
     <div class="two-col">
       <!-- 账号管理 -->
-      <section v-if="auth.isAdmin" class="card reveal" style="--i: 1">
-        <div class="card-head"><h2>账号管理</h2><span class="card-title-sub">仅管理员可见</span></div>
-        <div class="tbl-wrap">
-          <table class="tbl">
-            <thead><tr><th>账号</th><th>姓名</th><th>角色</th><th>状态</th><th>最近登录</th></tr></thead>
-            <tbody>
-              <tr v-for="u in users" :key="u.username">
-                <td class="code">{{ u.username }}</td>
-                <td>{{ u.full_name }}</td>
-                <td><Pill :tone="u.role === 'admin' ? 'bad' : u.role === 'planner' ? 'info' : 'mute'">{{ ROLE_LABEL[u.role] || u.role }}</Pill></td>
-                <td><Pill :tone="u.active ? 'ok' : 'mute'">{{ u.active ? '启用' : '停用' }}</Pill></td>
-                <td>{{ fmt(u.last_login) }}</td>
-              </tr>
-              <tr v-if="!users.length"><td colspan="5" class="empty">暂无账号</td></tr>
-            </tbody>
-          </table>
-        </div>
-        <div class="create-form">
-          <div class="block-title"><AppIcon name="plus" :size="13" />新建账号</div>
-          <div class="grid4">
-            <div class="field"><label>账号</label><input v-model="newUser.username" class="input" placeholder="如 zhangsan" /></div>
-            <div class="field"><label>口令</label><input v-model="newUser.password" type="password" class="input" placeholder="至少 8 位" /></div>
-            <div class="field"><label>姓名</label><input v-model="newUser.full_name" class="input" placeholder="张三" /></div>
-            <div class="field">
-              <label>角色</label>
-              <select v-model="newUser.role" class="input">
-                <option value="admin">管理员</option>
-                <option value="planner">计划员</option>
-                <option value="operator">操作工</option>
-                <option value="viewer">访客</option>
-              </select>
-            </div>
+      <NCard v-if="auth.isAdmin" :bordered="false" class="card-wrapper">
+        <template #header>
+          <div class="pane-head">
+            <h2>账号管理</h2>
+            <span class="pane-sub">仅管理员可见</span>
           </div>
-          <button class="btn primary create-btn" @click="createUser"><AppIcon name="plus" :size="14" />新建账号</button>
-        </div>
-      </section>
+        </template>
 
-      <!-- 审计 -->
-      <section v-if="auth.isAdmin" class="card reveal" style="--i: 2">
-        <div class="card-head"><h2>审计流水</h2><span class="card-title-sub">最近 50 条</span></div>
-        <div class="tbl-wrap audit-scroll">
-          <table class="tbl">
-            <thead><tr><th>时间</th><th>操作人</th><th>角色</th><th>动作</th><th>对象</th></tr></thead>
-            <tbody>
-              <tr v-for="a in audits" :key="a.id">
-                <td>{{ fmt(a.created_at) }}</td>
-                <td>{{ a.actor }}</td>
-                <td><Pill tone="mute">{{ ROLE_LABEL[a.role] || a.role }}</Pill></td>
-                <td class="code">{{ a.action }}</td>
-                <td>{{ a.target }}</td>
-              </tr>
-              <tr v-if="!audits.length"><td colspan="5" class="empty">暂无审计记录</td></tr>
-            </tbody>
-          </table>
+        <NDataTable
+          :columns="userColumns"
+          :data="users"
+          :row-key="(row: any) => row.username"
+          size="small"
+          :bordered="false"
+        >
+          <template #empty><NEmpty description="暂无账号" /></template>
+        </NDataTable>
+
+        <div class="create-form">
+          <div class="block-title"><SvgIcon icon="plus" class="text-13px" />新建账号</div>
+          <div class="grid4">
+            <div class="field"><label>账号</label><NInput v-model:value="newUser.username" size="small" placeholder="如 zhangsan" /></div>
+            <div class="field"><label>口令</label><NInput v-model:value="newUser.password" type="password" size="small" show-password-on="click" placeholder="至少 8 位" /></div>
+            <div class="field"><label>姓名</label><NInput v-model:value="newUser.full_name" size="small" placeholder="张三" /></div>
+            <div class="field"><label>角色</label><NSelect v-model:value="newUser.role" size="small" :options="roleOptions" /></div>
+          </div>
+          <NButton type="primary" class="create-btn" @click="createUser">
+            <template #icon><SvgIcon icon="plus" class="text-14px" /></template>
+            新建账号
+          </NButton>
         </div>
-      </section>
+      </NCard>
+
+      <!-- 审计流水 -->
+      <NCard v-if="auth.isAdmin" :bordered="false" class="card-wrapper">
+        <template #header>
+          <div class="pane-head">
+            <h2>审计流水</h2>
+            <span class="pane-sub">最近 50 条</span>
+          </div>
+        </template>
+
+        <NDataTable
+          :columns="auditColumns"
+          :data="audits"
+          :row-key="(row: any) => row.id"
+          size="small"
+          :bordered="false"
+          :max-height="420"
+        >
+          <template #empty><NEmpty description="暂无审计记录" /></template>
+        </NDataTable>
+      </NCard>
     </div>
-  </div>
+  </NSpace>
 </template>
 
 <style scoped>
-.admin { display: flex; flex-direction: column; gap: 16px; }
-.plan-body { padding: 14px 18px 18px; }
+.admin { width: 100%; }
 
-/* 流程步骤条 */
-.flow { list-style: none; margin: 0 0 16px; padding: 12px 14px; display: flex; align-items: center;
-  background: var(--deep); border: 1px solid var(--line-soft); border-radius: 12px; }
-.flow-step { position: relative; display: flex; align-items: center; gap: 8px; flex: 1; }
-.flow-step:last-child { flex: none; }
-.flow-dot {
-  width: 26px; height: 26px; border-radius: 50%; flex: none; display: grid; place-items: center;
-  color: var(--text-4); background: var(--panel); border: 1px solid var(--line-strong);
-  transition: color 0.3s ease, background 0.3s ease, border-color 0.3s ease, box-shadow 0.3s ease, transform 0.3s var(--ease-spring);
+.pane-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.pane-head h2 {
+  margin: 0; font-size: 15px; font-weight: 650; letter-spacing: 0.2px; color: var(--text-bright);
+  display: inline-flex; align-items: center; gap: 9px;
 }
-.flow-label { font-size: 12px; color: var(--text-4); white-space: nowrap; transition: color 0.3s ease; }
-.flow-step.done .flow-dot { color: #fff; background: var(--ok); border-color: var(--ok); }
-.flow-step.done .flow-label { color: var(--text-3); }
-.flow-step.current .flow-dot {
-  color: #fff; background: var(--accent); border-color: var(--accent); transform: scale(1.12);
-  box-shadow: 0 0 0 4px var(--accent-ring);
+.pane-head h2::before {
+  content: ""; width: 3px; height: 14px; border-radius: 2px; flex: none;
+  background: linear-gradient(180deg, var(--accent), var(--accent-soft));
+  box-shadow: 0 0 10px var(--accent-ring);
 }
-.flow-step.current .flow-label { color: var(--text-bright); font-weight: 600; }
-.flow-line { flex: 1; height: 2px; margin: 0 12px; border-radius: 2px; background: var(--line-strong); overflow: hidden; }
-.flow-line i { display: block; height: 100%; background: var(--ok); transition: width 0.5s var(--ease-out); }
+.pane-sub { color: var(--text-4); font-size: 11px; }
+
+.plan-body { padding: 4px 2px 2px; }
+
+.flow-band {
+  padding: 14px 16px; margin-bottom: 16px;
+  background: var(--deep); border: 1px solid var(--line-soft); border-radius: var(--radius);
+}
 
 .plan-meta { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
 .meta-item {
@@ -295,44 +319,30 @@ onMounted(load)
 
 .actions { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
 .no-action { display: inline-flex; align-items: center; gap: 6px; color: var(--text-4); font-size: 12px; }
+
 .rollback { display: flex; gap: 10px; margin-top: 14px; }
 .rollback-select { flex: 1; }
 
 .history { margin-top: 18px; }
-.block-title { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--text-4); margin-bottom: 10px; letter-spacing: 0.3px; }
-.tl { display: flex; flex-direction: column; }
-.tl-item { display: flex; gap: 12px; align-items: stretch; }
-.tl-rail { display: flex; flex-direction: column; align-items: center; width: 12px; flex: none; }
-.dot {
-  width: 9px; height: 9px; border-radius: 50%; margin-top: 5px; background: var(--line-strong); flex: none;
-  box-shadow: 0 0 0 3px var(--card);
-}
-.dot.published { background: var(--ok); } .dot.approved { background: var(--info); }
-.dot.submitted { background: var(--warn); } .dot.rejected { background: var(--bad); }
-.tl-line { flex: 1; width: 2px; background: var(--line-soft); margin: 2px 0; border-radius: 2px; }
-.tl-meta { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; font-size: 12px; padding: 2px 0 10px; }
+.block-title { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--text-4); margin-bottom: 12px; letter-spacing: 0.3px; }
+
+.tl { margin-top: 2px; }
+.tl-head { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
 .tl-status { color: var(--text-bright); font-weight: 600; }
 .tl-actor { color: var(--text-3); display: inline-flex; align-items: center; gap: 4px; }
-.tl-time { color: var(--text-4); font-variant-numeric: tabular-nums; }
+.tl-time { color: var(--text-4); font-variant-numeric: tabular-nums; font-size: 12px; }
 .tl-note { color: var(--text-4); font-style: italic; }
 
 .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
-.tbl-wrap { padding: 12px 16px 6px; }
-.audit-scroll { max-height: 420px; overflow-y: auto; }
-.code { color: var(--code); font-weight: 600; }
-.empty { text-align: center; color: var(--text-4); padding: 22px 0 !important; }
 
-.create-form { padding: 4px 16px 16px; border-top: 1px solid var(--line-soft); margin-top: 6px; padding-top: 14px; }
+.create-form { padding-top: 16px; margin-top: 16px; border-top: 1px solid var(--line-soft); }
 .grid4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.field label { display: block; margin: 0 0 5px; color: var(--text-3); font-size: 11px; }
 .create-btn { margin-top: 14px; }
 
 @media (max-width: 1100px) {
   .plan-meta { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .two-col { grid-template-columns: 1fr; }
   .grid4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-}
-@media (max-width: 640px) {
-  .flow { flex-wrap: wrap; gap: 10px; }
-  .flow-line { display: none; }
 }
 </style>

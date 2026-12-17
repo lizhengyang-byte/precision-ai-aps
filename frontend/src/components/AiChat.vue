@@ -2,7 +2,6 @@
 import { nextTick, ref } from 'vue'
 import { api, apiError } from '../api'
 import { toast } from '../toast'
-import AppIcon from './common/AppIcon.vue'
 
 const emit = defineEmits<{ (e: 'changed'): void }>()
 
@@ -51,7 +50,7 @@ async function send(text?: string) {
 <template>
   <div class="chat">
     <div class="panel-head">
-      <h3><AppIcon name="chat" :size="15" />自然语言调度</h3>
+      <h3><SvgIcon icon="chat" class="text-15px" />自然语言调度</h3>
       <span class="tag">规则解析 · 可选大模型</span>
     </div>
 
@@ -66,13 +65,13 @@ async function send(text?: string) {
       <input v-model="input" class="input" placeholder="用中文描述现场变化，例如 张伟请假 8 小时" autocomplete="off" />
       <button class="btn primary send" :disabled="busy">
         <span v-if="busy" class="spin"></span>
-        <AppIcon v-else name="send" :size="14" />发送
+        <SvgIcon v-else icon="send" class="text-14px" />发送
       </button>
     </form>
 
     <div class="sims">
       <button v-for="s in SIMS" :key="s.label" class="sim" :disabled="busy" @click="send(s.text)">
-        <AppIcon :name="s.icon" :size="13" />{{ s.label }}
+        <SvgIcon :icon="s.icon" class="text-13px" />{{ s.label }}
       </button>
     </div>
   </div>

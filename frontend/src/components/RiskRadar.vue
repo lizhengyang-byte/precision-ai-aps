@@ -2,8 +2,7 @@
 import { computed } from 'vue'
 import type { Radar } from '../types'
 import { pct, num } from '../utils'
-import Pill from './Pill.vue'
-import AppIcon from './common/AppIcon.vue'
+import { toneType } from '@/utils/tone'
 
 const props = defineProps<{ radar: Radar | null }>()
 
@@ -19,7 +18,7 @@ const suggestions = computed(() => (props.radar?.suggestions || []).slice(0, 3))
 <template>
   <div class="radar">
     <div class="panel-head">
-      <h3><AppIcon name="activity" :size="15" />交付风险雷达</h3>
+      <h3><SvgIcon icon="activity" class="text-15px" />交付风险雷达</h3>
       <span v-if="risks.length" class="count">{{ risks.length }}</span>
     </div>
 
@@ -31,10 +30,10 @@ const suggestions = computed(() => (props.radar?.suggestions || []).slice(0, 3))
 
     <template v-else>
       <div class="risk-list">
-        <div v-if="!risks.length" class="risk-none"><AppIcon name="checkCircle" :size="15" />暂无订单风险</div>
+        <div v-if="!risks.length" class="risk-none"><SvgIcon icon="checkCircle" class="text-15px" />暂无订单风险</div>
         <div v-for="(r, i) in risks" :key="r.order_id + r.order_code" class="risk reveal" :style="{ '--i': i }">
-          <Pill v-if="r.warn_level && r.warn_level !== '—'" :tone="warnTone(r.warn_level)">{{ r.warn_level }}</Pill>
-          <Pill v-else :tone="tone(r.level)">{{ r.level }}</Pill>
+          <NTag v-if="r.warn_level && r.warn_level !== '—'" :type="toneType(warnTone(r.warn_level))" size="small" round :bordered="false">{{ r.warn_level }}</NTag>
+          <NTag v-else :type="toneType(tone(r.level))" size="small" round :bordered="false">{{ r.level }}</NTag>
           <span class="code">{{ r.order_code }}</span>
           <span class="reason">
             {{ r.reason }}
@@ -46,7 +45,7 @@ const suggestions = computed(() => (props.radar?.suggestions || []).slice(0, 3))
       </div>
 
       <div v-if="bottlenecks.length" class="block">
-        <div class="block-title"><AppIcon name="gauge" :size="13" />瓶颈设备</div>
+        <div class="block-title"><SvgIcon icon="gauge" class="text-13px" />瓶颈设备</div>
         <div v-for="b in bottlenecks" :key="b.code" class="meter">
           <div class="meter-head">
             <span class="code">{{ b.code }}</span>
@@ -60,7 +59,7 @@ const suggestions = computed(() => (props.radar?.suggestions || []).slice(0, 3))
       </div>
 
       <div v-if="gaps.length" class="block">
-        <div class="block-title"><AppIcon name="users" :size="13" />单点技能依赖</div>
+        <div class="block-title"><SvgIcon icon="users" class="text-13px" />单点技能依赖</div>
         <div v-for="g in gaps.slice(0, 3)" :key="g.process_type + g.order_code" class="gap-line">
           <span class="chip">{{ g.process_type }}</span>
           <span>{{ g.note }}</span>
@@ -68,9 +67,9 @@ const suggestions = computed(() => (props.radar?.suggestions || []).slice(0, 3))
       </div>
 
       <div v-if="suggestions.length" class="block">
-        <div class="block-title"><AppIcon name="sparkles" :size="13" />建议</div>
+        <div class="block-title"><SvgIcon icon="sparkles" class="text-13px" />建议</div>
         <div v-for="s in suggestions" :key="s" class="sugg">
-          <AppIcon name="chevronRight" :size="12" /><span>{{ s }}</span>
+          <SvgIcon icon="chevronRight" class="text-12px" /><span>{{ s }}</span>
         </div>
       </div>
     </template>

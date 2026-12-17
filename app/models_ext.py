@@ -1,4 +1,4 @@
-"""生产化扩展模型：账号、审计、计划审批。
+"""生产化扩展模型：账号、审计、计划审批、数智员工会话与自动巡检。
 
 与核心排产模型分表存放，避免业务表膨胀；启动时由 init_db 统一建表。
 """
@@ -50,3 +50,72 @@ class PlanApproval(Base):
     actor = Column(String(64), default="")
     note = Column(Text, default="")
     created_at = Column(DateTime, default=datetime.now, nullable=False)
+
+
+class ChatSession(Base):
+    """数智员工会话（历史记录）：一次连续对话一行。"""
+
+    __tablename__ = "chat_sessions"
+    __table_args__ = (Index("ix_chat_session_user", "username", "updated_at"),)
+
+    id = Column(Integer, primary_key=True)
+    username = Column(String(64), default="", index=True)
+    title = Column(String(120), default="")
+    engine = Column(String(24), default="")  # local / opencode / rules
+    agent_session_id = Column(String(64), default="")  # 外部引擎的会话号，用于多轮续接
+    created_at = Column(DateTime, default=datetime.now, nullable=False)
+    updated_at = Column(DateTime, default=datetime.now, nullable=False)
+
+
+class ChatMessage(Base):
+    """会话内的一条消息：用户提问或助手回复（含推理链、工具调用与错误）。"""
+
+    __tablename__ = "chat_messages"
+    __table_args__ = (Index("ix_chat_message_session", "session_id", "id"),)
+
+    id = Column(Integer, primary_key=True)
+    session_id = Column(Integer, nullable=False)
+    role = Column(String(16), nullable=False)  # user / assistant
+    content = Column(Text, default="")
+    reasoning = Column(Text, default="")
+    tools = Column(JSON, default=list)  # [{name,label,state,ok,ms,summary,args}]
+    error = Column(Text, default="")
+    engine = Column(String(24), default="")
+    seconds = Column(Integer, default=0)
+    created_at = Column(DateTime, default=datetime.now, nullable=False)
+
+
+class AgentAutomation(Base):
+    """自动巡检任务：到点跑一个只读工具并留下摘要（不调大模型）。按账号隔离。"""
+
+    __tablename__ = "agent_automations"
+    __table_args__ = (Index("ix_agent_automation_due", "enabled", "next_run_at"),)
+
+    id = Column(Integer, primary_key=True)
+    username = Column(String(64), default="", index=True)
+    name = Column(String(80), default="")
+    kind = Column(String(32), nullable=False)  # 见 app/agent/automation.py 的 KINDS
+    time_of_day = Column(String(5), default="08:00")  # HH:MM（本地时间）
+    weekdays = Column(JSON, default=list)  # 0=周一 … 6=周日；空列表表示每天
+    enabled = Column(Boolean, default=True, nullable=False)
+    next_run_at = Column(DateTime, nullable=True)
+    last_run_at = Column(DateTime, nullable=True)
+    last_status = Column(String(16), default="")  # ok / error
+    last_summary = Column(Text, default="")
+    created_at = Column(DateTime, default=datetime.now, nullable=False)
+    updated_at = Column(DateTime, default=datetime.now, nullable=False)
+
+
+class AgentAutomationRun(Base):
+    """一次巡检运行记录：触发方式、状态、结论与结构化摘要卡。"""
+
+    __tablename__ = "agent_automation_runs"
+    __table_args__ = (Index("ix_agent_automation_run", "automation_id", "id"),)
+
+    id = Column(Integer, primary_key=True)
+    automation_id = Column(Integer, nullable=False)
+    ran_at = Column(DateTime, default=datetime.now, nullable=False)
+    trigger = Column(String(16), default="schedule")  # schedule / manual
+    status = Column(String(16), default="ok")  # ok / error
+    summary = Column(Text, default="")
+    digest = Column(JSON, default=dict)

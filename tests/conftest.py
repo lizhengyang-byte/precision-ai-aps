@@ -7,10 +7,17 @@ os.environ["AUTH_REQUIRED"] = "1"
 os.environ["AUTH_SECRET"] = "test-secret-only"
 os.environ["ADMIN_USERNAME"] = "admin"
 os.environ["ADMIN_PASSWORD"] = "Test@123456"
+# 自动巡检调度线程在测试里不启动：调度逻辑由 test_agent.py 直接调用 run_due 验证
+os.environ["AGENT_AUTOMATION_ENABLED"] = "0"
+# 与运行库隔离：测试不读 data/ai_config.json（否则会带上本机真实密钥去调大模型）
+os.environ["APS_AI_CONFIG"] = "data/test_ai_config.json"
 
 db_file = pathlib.Path("data/test_aps.db")
 if db_file.exists():
     db_file.unlink()
+cfg_file = pathlib.Path("data/test_ai_config.json")
+if cfg_file.exists():
+    cfg_file.unlink()
 
 import pytest
 from fastapi.testclient import TestClient

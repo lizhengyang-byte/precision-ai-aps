@@ -5,9 +5,11 @@ import { CustomChart, LineChart } from 'echarts/charts'
 import { DataZoomComponent, GridComponent, TooltipComponent, MarkLineComponent } from 'echarts/components'
 import { CanvasRenderer } from 'echarts/renderers'
 import type { Assignment, Machine, Order } from '../types'
-import AppIcon from './common/AppIcon.vue'
+import { useThemeStore } from '../store/modules/theme'
 
 echarts.use([CustomChart, LineChart, DataZoomComponent, GridComponent, TooltipComponent, MarkLineComponent, CanvasRenderer])
+
+const themeStore = useThemeStore()
 
 const props = defineProps<{
   assignments: Assignment[]
@@ -42,28 +44,37 @@ function lighten(hex: string, ratio: number): string {
   return `rgb(${ch((n >> 16) & 255)}, ${ch((n >> 8) & 255)}, ${ch(n & 255)})`
 }
 
+/** 十六进制颜色转 rgba 字符串（用于淡底色/高亮圈） */
+function withAlpha(hex: string, alpha: number): string {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim())
+  if (!m) return hex
+  const n = parseInt(m[1], 16)
+  return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${alpha})`
+}
+
+/** 读取主题色（直接消费主题 store 的具体色值，避免 getComputedStyle 对 rgb(var()) 的解析差异） */
 function readTheme() {
-  const cs = getComputedStyle(document.documentElement)
-  const g = (name: string, fallback: string) => cs.getPropertyValue(name).trim() || fallback
+  const dark = themeStore.darkMode
+  const c = themeStore.themeColors
   return {
-    axisLine: g('--line', '#223049'),
-    splitLine: g('--line-soft', '#1b2740'),
-    axisLabel: g('--text-3', '#8ea3bf'),
-    yLabel: g('--code', '#cfe2ff'),
-    title: g('--text-bright', '#e6edf7'),
-    sub: g('--text-3', '#9fb3cd'),
-    faint: g('--text-4', '#6c7f99'),
-    panel: g('--panel', '#0f1a2b'),
-    border: g('--line', '#2b3d5c'),
-    dataZoomBg: g('--deep', '#0f1a2b'),
-    filler: g('--accent-wash', 'rgba(79, 140, 255, 0.14)'),
-    band: g('--deep', '#0f1a2b'),
-    now: g('--bad', '#f26b6b'),
-    accent: g('--accent', '#4f8cff'),
-    ok: g('--ok', '#34d399'),
-    warn: g('--warn', '#f5b544'),
-    bad: g('--bad', '#f26b6b'),
-    info: g('--info', '#22d3ee'),
+    axisLine: dark ? '#22324e' : '#e1e8f2',
+    splitLine: dark ? '#1a2740' : '#ecf0f7',
+    axisLabel: dark ? '#92a6c2' : '#64748b',
+    yLabel: dark ? '#c4d2e8' : '#3d4c64',
+    title: dark ? '#f3f7ff' : '#101827',
+    sub: dark ? '#92a6c2' : '#64748b',
+    faint: dark ? '#64778f' : '#94a3b8',
+    panel: dark ? '#0e192b' : '#ffffff',
+    border: dark ? '#22324e' : '#e1e8f2',
+    dataZoomBg: dark ? '#0c1525' : '#edf1f8',
+    filler: withAlpha(c.primary, dark ? 0.14 : 0.1),
+    band: dark ? '#0c1525' : '#edf1f8',
+    now: c.error,
+    accent: c.primary,
+    ok: c.success,
+    warn: c.warning,
+    bad: c.error,
+    info: c.info,
   }
 }
 
@@ -414,17 +425,16 @@ function onThemeChange() {
 onMounted(() => {
   render()
   window.addEventListener('resize', resize)
-  window.addEventListener('aps:theme', onThemeChange)
 })
 
 onBeforeUnmount(() => {
   window.removeEventListener('resize', resize)
-  window.removeEventListener('aps:theme', onThemeChange)
   chart?.dispose()
   chart = null
 })
 
 watch(() => [props.assignments, props.machines, props.orders], render, { deep: true })
+watch(() => [themeStore.darkMode, themeStore.themeColors], onThemeChange)
 
 const empty = computed(() => !props.assignments.length)
 </script>
@@ -437,11 +447,11 @@ const empty = computed(() => !props.assignments.length)
         <button :class="{ on: zoomMode === 'today' }" @click="applyZoom('today')">今天</button>
         <button :class="{ on: zoomMode === 'next3' }" @click="applyZoom('next3')">未来 3 天</button>
       </div>
-      <span class="gantt-tip"><AppIcon name="info" :size="13" />点击工序条报工 · 滚轮缩放 · 拖拽平移</span>
+      <span class="gantt-tip"><SvgIcon icon="info" class="text-13px" />点击工序条报工 · 滚轮缩放 · 拖拽平移</span>
     </div>
     <div ref="el" class="gantt-chart"></div>
     <div v-if="empty" class="gantt-empty">
-      <AppIcon name="inbox" :size="34" />
+      <SvgIcon icon="inbox" class="text-34px" />
       <span>暂无排产结果，点击上方「开始排产」</span>
     </div>
   </div>

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { useDataStore } from '../stores/data'
-import { useAuthStore } from '../stores/auth'
+import { useDataStore } from '@/store/modules/data'
+import { useAuthStore } from '@/store/modules/auth'
 import { fmt, pct } from '../utils'
 import type { Kpis, Progress } from '../types'
 

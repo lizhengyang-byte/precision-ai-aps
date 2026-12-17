@@ -2,10 +2,9 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { Assignment } from '../types'
 import { fmt } from '../utils'
-import { useDataStore } from '../stores/data'
+import { useDataStore } from '@/store/modules/data'
 import { apiError } from '../api'
 import { toast } from '../toast'
-import AppIcon from './common/AppIcon.vue'
 
 const props = defineProps<{ assignment: Assignment | null }>()
 const emit = defineEmits<{ (e: 'close'): void; (e: 'saved'): void }>()
@@ -66,8 +65,8 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown))
       <transition name="scale" appear>
         <div class="modal" role="dialog" aria-modal="true" aria-label="工序报工">
           <div class="head">
-            <h3><AppIcon name="clipboard" :size="17" />工序报工</h3>
-            <button class="x" aria-label="关闭" @click="emit('close')"><AppIcon name="close" :size="15" /></button>
+            <h3><SvgIcon icon="clipboard" class="text-17px" />工序报工</h3>
+            <button class="x" aria-label="关闭" @click="emit('close')"><SvgIcon icon="close" class="text-15px" /></button>
           </div>
 
           <div class="meta">
@@ -99,7 +98,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown))
           <div class="summary" :class="{ over: overQty }">
             <span>本次合计 <b>{{ total }}</b> 件</span>
             <span>剩余待报 <b>{{ remain }}</b> 件</span>
-            <span v-if="overQty" class="over-tip"><AppIcon name="alert" :size="13" />超出剩余数量</span>
+            <span v-if="overQty" class="over-tip"><SvgIcon icon="alert" class="text-13px" />超出剩余数量</span>
           </div>
 
           <div class="actions">

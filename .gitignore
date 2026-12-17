@@ -5,9 +5,12 @@ data/*.db
 data/*.db-journal
 data/ai_config.json
 data/ai_config.json.tmp
+data/test_ai_config*.json
 .env
+!frontend/.env
 .pytest_cache/
 docs/images/*.tmp
 .DS_Store
 frontend/node_modules/
 frontend/dist/
+frontend/.tmp-esbuild/

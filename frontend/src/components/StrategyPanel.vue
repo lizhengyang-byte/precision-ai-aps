@@ -2,7 +2,6 @@
 import { computed } from 'vue'
 import type { Advice } from '../types'
 import { pct } from '../utils'
-import AppIcon from './common/AppIcon.vue'
 
 const props = defineProps<{ advice: Advice | null; llmEnabled: boolean }>()
 const emit = defineEmits<{ (e: 'adopt'): void }>()
@@ -15,7 +14,7 @@ const MAX_FACTOR = computed(() =>
 <template>
   <div class="strategy">
     <div class="panel-head">
-      <h3><AppIcon name="target" :size="15" />排产策略建议</h3>
+      <h3><SvgIcon icon="target" class="text-15px" />排产策略建议</h3>
       <span v-if="advice" class="tag">置信度 {{ pct(advice.confidence) }}</span>
     </div>
 
@@ -46,7 +45,7 @@ const MAX_FACTOR = computed(() =>
       </div>
 
       <button class="btn primary adopt" @click="emit('adopt')">
-        <AppIcon name="play" :size="14" />按该策略重新排产
+        <SvgIcon icon="play" class="text-14px" />按该策略重新排产
       </button>
 
       <div v-if="advice.current" class="current">

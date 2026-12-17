@@ -300,15 +300,21 @@ TOOLS: list[Tool] = [
 
 TOOL_MAP: dict[str, Tool] = {t.name: t for t in TOOLS}
 
+# 会改动数据的工具：只读模式下既不发给模型，也不允许执行
+WRITE_TOOLS: set[str] = {t.name for t in TOOLS if not t.read_only}
 
-def tool_schemas() -> list[dict]:
-    return [t.schema() for t in TOOLS if t.enabled()]
+
+def tool_schemas(allow_write: bool = True) -> list[dict]:
+    """给模型的工具表；allow_write=False 时只保留只读工具。"""
+    return [t.schema() for t in TOOLS if t.enabled() and (allow_write or t.read_only)]
 
 
-def execute_tool(name: str, db: Session, params: dict) -> dict:
+def execute_tool(name: str, db: Session, params: dict, allow_write: bool = True) -> dict:
     tool = TOOL_MAP.get(name)
     if tool is None:
         return {"error": f"未知工具 {name}"}
+    if not allow_write and not tool.read_only:
+        return {"error": f"只读模式，未执行：{name}"}
     try:
         result = tool.fn(db, params or {})
         json.dumps(result, ensure_ascii=False, default=str)  # 校验可序列化

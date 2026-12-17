@@ -1,39 +1,40 @@
 /* =====================================================================
    Design System · Soybean 风格主题令牌（v2）
-   亮色为主题基值，[data-theme="dark"] 覆盖为暗色（工业默认）
+   语义 token 派生自官方主题（--layout-bg-color / --container-bg-color / --base-text-color / --primary-*），
+   暗色随 html.dark 自动翻转
    ===================================================================== */
 
 :root {
-  /* 背景层级 */
-  --bg: #f2f5fb;
-  --bg-soft: #e6ecf7;
-  --panel: #ffffff;
-  --card: #ffffff;
-  --card-2: #f5f8fd;
-  --deep: #edf1f8;            /* 内嵌/次级底 */
-  --hover: rgba(15, 23, 42, 0.035);
-  /* 边框 */
-  --line: #e1e8f2;
-  --line-soft: #ecf0f7;
-  --line-strong: #bccbe2;     /* hover / 强调边框 */
-  /* 文字 */
-  --ink: #243043;             /* 正文 */
-  --text-2: #3d4c64;          /* 次级正文 */
-  --text-3: #64748b;          /* 辅助 */
-  --text-4: #94a3b8;          /* 弱化 */
-  --text-bright: #101827;     /* 标题/强调 */
-  --code: #2563eb;            /* 编号/代码，带品牌蓝 */
-  /* 品牌色 */
-  --accent: #3b82f6;
-  --accent-soft: #2563eb;
-  --accent-wash: rgba(59, 130, 246, 0.10);
-  --accent-ring: rgba(59, 130, 246, 0.18);
-  /* 语义色 */
-  --ok: #16a34a;      --ok-soft: #15803d;
-  --warn: #d97706;    --warn-soft: #b45309;
-  --bad: #dc2626;     --bad-soft: #b91c1c;
-  --info: #0891b2;    --info-soft: #0e7490;
-  --orange: #ea580c;  --orange-soft: #c2410c;
+  /* 背景层级：派生自官方布局/容器 token，暗色随 html.dark 自动翻转 */
+  --bg: rgb(var(--layout-bg-color));
+  --bg-soft: rgb(var(--primary-color) / 0.05);
+  --panel: rgb(var(--container-bg-color));
+  --card: rgb(var(--container-bg-color));
+  --card-2: rgb(var(--base-text-color) / 0.03);
+  --deep: rgb(var(--base-text-color) / 0.04);   /* 内嵌/次级底 */
+  --hover: rgb(var(--primary-color) / 0.06);
+  /* 边框：派生自文字 token，暗色自动翻转 */
+  --line: rgb(var(--base-text-color) / 0.12);
+  --line-soft: rgb(var(--base-text-color) / 0.08);
+  --line-strong: rgb(var(--base-text-color) / 0.22);  /* hover / 强调边框 */
+  /* 文字：派生自官方文字 token */
+  --ink: rgb(var(--base-text-color));            /* 正文 */
+  --text-2: rgb(var(--base-text-color) / 0.82);  /* 次级正文 */
+  --text-3: rgb(var(--base-text-color) / 0.6);   /* 辅助 */
+  --text-4: rgb(var(--base-text-color) / 0.42);  /* 弱化 */
+  --text-bright: rgb(var(--base-text-color));    /* 标题/强调 */
+  --code: rgb(var(--primary-600-color));         /* 编号/代码，带品牌色 */
+  /* 品牌色：派生自官方 primary 色阶（随主题色变化） */
+  --accent: rgb(var(--primary-color));
+  --accent-soft: rgb(var(--primary-600-color));
+  --accent-wash: rgb(var(--primary-color) / 0.10);
+  --accent-ring: rgb(var(--primary-color) / 0.18);
+  /* 语义色：派生自官方 success/warning/error/info 色阶 */
+  --ok: rgb(var(--success-color));       --ok-soft: rgb(var(--success-600-color));
+  --warn: rgb(var(--warning-color));     --warn-soft: rgb(var(--warning-600-color));
+  --bad: rgb(var(--error-color));        --bad-soft: rgb(var(--error-600-color));
+  --info: rgb(var(--info-color));        --info-soft: rgb(var(--info-600-color));
+  --orange: rgb(var(--warning-600-color));  --orange-soft: rgb(var(--warning-700-color));
   /* 阴影层级 */
   --shadow-xs: 0 1px 2px rgba(16, 24, 40, 0.04);
   --shadow-sm: 0 1px 3px rgba(16, 24, 40, 0.05), 0 6px 16px rgba(16, 24, 40, 0.05);
@@ -54,32 +55,18 @@
   --dur: 0.22s;
 }
 
-html[data-theme="dark"] {
-  --bg: #080e1a;
-  --bg-soft: #0d1729;
-  --panel: #0e192b;
-  --card: #111c30;
-  --card-2: #16253e;
-  --deep: #0c1525;
-  --hover: rgba(148, 180, 235, 0.06);
-  --line: #22324e;
-  --line-soft: #1a2740;
-  --line-strong: #36527d;
-  --ink: #e7eef9;
-  --text-2: #c4d2e8;
-  --text-3: #92a6c2;
-  --text-4: #64778f;
-  --text-bright: #f3f7ff;
-  --code: #9ec2ff;
-  --accent: #4f8cff;
-  --accent-soft: #3b76e8;
-  --accent-wash: rgba(79, 140, 255, 0.14);
-  --accent-ring: rgba(79, 140, 255, 0.26);
-  --ok: #34d399;      --ok-soft: #8ff0cd;
-  --warn: #f5b544;    --warn-soft: #ffe0a3;
-  --bad: #f26b6b;     --bad-soft: #ffc2c2;
-  --info: #22d3ee;    --info-soft: #a3ecff;
-  --orange: #fb923c;  --orange-soft: #ffd6a8;
+/* 暗色下品牌/语义色提亮一档保证对比（背景/文字/边框已随官方 token 自动翻转） */
+html.dark {
+  --code: rgb(var(--primary-400-color));
+  --accent: rgb(var(--primary-400-color));
+  --accent-soft: rgb(var(--primary-500-color));
+  --accent-wash: rgb(var(--primary-color) / 0.14);
+  --accent-ring: rgb(var(--primary-color) / 0.26);
+  --ok: rgb(var(--success-400-color));       --ok-soft: rgb(var(--success-300-color));
+  --warn: rgb(var(--warning-400-color));     --warn-soft: rgb(var(--warning-300-color));
+  --bad: rgb(var(--error-400-color));        --bad-soft: rgb(var(--error-300-color));
+  --info: rgb(var(--info-400-color));        --info-soft: rgb(var(--info-300-color));
+  --orange: rgb(var(--warning-500-color));   --orange-soft: rgb(var(--warning-400-color));
   --shadow-xs: 0 1px 2px rgba(2, 6, 16, 0.45);
   --shadow-sm: 0 1px 3px rgba(2, 6, 16, 0.5), 0 8px 20px rgba(2, 6, 16, 0.3);
   --shadow: 0 1px 2px rgba(2, 6, 16, 0.4), 0 10px 30px rgba(2, 6, 16, 0.38);
@@ -153,7 +140,7 @@ a { color: inherit; text-decoration: none; }
   background: linear-gradient(180deg, rgba(255, 255, 255, 0.5), transparent 22%);
   opacity: 0.5;
 }
-html[data-theme="dark"] .card::after {
+html.dark .card::after {
   background: linear-gradient(180deg, rgba(160, 195, 255, 0.06), transparent 24%);
   opacity: 1;
 }

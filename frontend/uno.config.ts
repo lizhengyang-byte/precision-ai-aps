@@ -1,27 +1,27 @@
-import { defineConfig, presetUno } from 'unocss'
+import { defineConfig, presetWind3, transformerDirectives, transformerVariantGroup } from 'unocss'
+import { presetSoybeanAdmin } from './src/sa/uno-preset'
+import { themeVars } from './src/theme/vars'
 
-// 颜色全部落到 CSS 变量，自动跟随亮/暗主题与主题色切换
+// 写法对齐 Soybean Admin v2.3.1 的 uno.config.ts
 export default defineConfig({
-  presets: [presetUno()],
+  content: {
+    pipeline: {
+      exclude: ['node_modules', 'dist'],
+    },
+  },
   theme: {
-    colors: {
-      bg: 'var(--bg)',
-      panel: 'var(--panel)',
-      card: 'var(--card)',
-      line: 'var(--line)',
-      ink: 'var(--ink)',
-      muted: 'var(--text-3)',
-      faint: 'var(--text-4)',
-      accent: 'var(--accent)',
-      accentSoft: 'var(--accent-soft)',
-      ok: 'var(--ok)',
-      warn: 'var(--warn)',
-      bad: 'var(--bad)',
-      info: 'var(--info)',
+    ...themeVars,
+    fontSize: {
+      'icon-xs': '0.875rem',
+      'icon-small': '1rem',
+      icon: '1.125rem',
+      'icon-large': '1.5rem',
+      'icon-xl': '2rem',
     },
   },
   shortcuts: {
-    'flex-center': 'flex items-center justify-center',
-    'text-weak': 'text-[var(--text-4)]',
+    'card-wrapper': 'rd-8px shadow-sm',
   },
+  transformers: [transformerDirectives(), transformerVariantGroup()],
+  presets: [presetWind3({ dark: 'class' }), presetSoybeanAdmin()],
 })
