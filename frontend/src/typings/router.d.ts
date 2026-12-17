@@ -24,6 +24,8 @@ declare module 'vue-router' {
     roles?: string[];
     /** Whether to cache the route */
     keepAlive?: boolean | null;
+    /** Full-height page without the default content padding */
+    fullPage?: boolean | null;
     /**
      * Is constant route
      *

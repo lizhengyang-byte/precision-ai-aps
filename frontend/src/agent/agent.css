@@ -8,7 +8,9 @@
   --side-w: 372px;
   --topbar-h: 48px;
   --thread-w: 800px;
-  height: 100vh;
+  position: relative;
+  height: calc(100vh - var(--soy-header-height) - var(--soy-tab-height));
+  min-height: 0;
   display: flex;
   overflow: hidden;
   background: var(--bg);

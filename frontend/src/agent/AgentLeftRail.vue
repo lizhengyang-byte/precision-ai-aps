@@ -14,6 +14,7 @@ const props = defineProps<{ view: string }>()
 const emit = defineEmits<{
   (e: 'new'): void
   (e: 'open-automations'): void
+  (e: 'open-skills'): void
   (e: 'open-session', id: number): void
   (e: 'focus'): void
   (e: 'close'): void
@@ -164,6 +165,10 @@ onMounted(() => {
       <button class="rail-item" :class="{ on: props.view === 'automations' }" @click="emit('open-automations')">
         <SvgIcon icon="repeat" class="text-16px" />
         <span>自动巡检</span>
+      </button>
+      <button class="rail-item" :class="{ on: props.view === 'skills' }" @click="emit('open-skills')">
+        <SvgIcon icon="bolt" class="text-16px" />
+        <span>技能库</span>
       </button>
     </div>
 

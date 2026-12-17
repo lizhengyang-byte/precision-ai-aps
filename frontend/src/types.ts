@@ -301,6 +301,22 @@ export interface AgentTool {
   enabled: boolean
 }
 
+// ---- 技能库 ----
+
+export interface AgentSkill {
+  id: number
+  name: string
+  title: string
+  description: string
+  instructions: string
+  category: string
+  source: 'created' | 'imported'
+  enabled: boolean
+  created_by: string
+  created_at: string | null
+  updated_at: string | null
+}
+
 // ---- 自动巡检 ----
 
 export interface AutomationKind {

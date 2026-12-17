@@ -98,6 +98,12 @@ export const api = {
   deleteAutomation: (id: number) => http.delete(`/api/ai/automations/${id}`),
   runAutomation: (id: number) => http.post(`/api/ai/automations/${id}/run`),
   automationRuns: (id: number, limit = 20) => http.get(`/api/ai/automations/${id}/runs`, { params: { limit } }),
+
+  skills: () => http.get('/api/ai/skills'),
+  createSkill: (payload: Record<string, any>) => http.post('/api/ai/skills', payload),
+  importSkill: (payload: Record<string, any>) => http.post('/api/ai/skills/import', payload),
+  updateSkill: (id: number, payload: Record<string, any>) => http.patch(`/api/ai/skills/${id}`, payload),
+  deleteSkill: (id: number) => http.delete(`/api/ai/skills/${id}`),
 }
 
 // ---- 数智员工流式对话（SSE） ----

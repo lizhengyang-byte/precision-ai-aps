@@ -119,3 +119,25 @@ class AgentAutomationRun(Base):
     status = Column(String(16), default="ok")  # ok / error
     summary = Column(Text, default="")
     digest = Column(JSON, default=dict)
+
+
+class AgentSkill(Base):
+    """数智员工技能库：一段可复用方法/流程，由数智员工自主新建或用户导入。
+
+    全局共享（车间所有会话可见），注入到内置智能体循环的系统提示里。
+    """
+
+    __tablename__ = "agent_skills"
+    __table_args__ = (Index("ix_agent_skill_name", "name"),)
+
+    id = Column(Integer, primary_key=True)
+    name = Column(String(64), nullable=False)  # 唯一标识 slug（全局唯一）
+    title = Column(String(120), default="")  # 展示名
+    description = Column(Text, default="")  # 何时用、做什么（给模型的目录）
+    instructions = Column(Text, default="")  # 执行指引：具体步骤/方法/输出格式
+    category = Column(String(32), default="通用")
+    source = Column(String(16), default="created")  # created(自主新建) / imported(导入)
+    enabled = Column(Boolean, default=True, nullable=False)
+    created_by = Column(String(64), default="")
+    created_at = Column(DateTime, default=datetime.now, nullable=False)
+    updated_at = Column(DateTime, default=datetime.now, nullable=False)

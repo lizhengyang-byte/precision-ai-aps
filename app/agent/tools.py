@@ -16,6 +16,7 @@ from .. import models, ops, services
 from ..ai.config_store import tool_enabled
 from ..ai.insight import due_warnings, risk_radar
 from ..feasibility import feasibility_forecast
+from .skills import create_skill, delete_skill, list_skills, serialize as serialize_skill
 
 
 @dataclass
@@ -214,6 +215,40 @@ def _advice(db: Session, p: dict) -> dict:
     return services.latest_advice(db)
 
 
+# ---------------------------------------------------------------- 技能库工具
+
+def _skill_create(db: Session, p: dict) -> dict:
+    """自主新建/更新技能：把可复用方法沉淀进技能库。"""
+    skill, err = create_skill(
+        db,
+        name=str(p.get("name") or ""),
+        title=str(p.get("title") or ""),
+        description=str(p.get("description") or ""),
+        instructions=str(p.get("instructions") or ""),
+        category=str(p.get("category") or "通用"),
+        source="created",
+        created_by="agent",
+    )
+    if err:
+        return {"error": err}
+    return {"skill": serialize_skill(skill)}
+
+
+def _skill_list(db: Session, p: dict) -> dict:
+    category = p.get("category") or None
+    rows = list_skills(db, category=category)
+    return {"skills": [serialize_skill(s) for s in rows]}
+
+
+def _skill_delete(db: Session, p: dict) -> dict:
+    ident = p.get("name") or p.get("id")
+    if ident is None or (isinstance(ident, str) and not ident.strip()):
+        return {"error": "缺少技能 name 或 id"}
+    if not delete_skill(db, ident):
+        return {"error": "技能不存在"}
+    return {"deleted": True}
+
+
 # ---------------------------------------------------------------- 注册表
 
 _SCHEMAS: dict[str, dict] = {
@@ -278,6 +313,26 @@ _SCHEMAS: dict[str, dict] = {
         "properties": {"day": {"type": "string", "description": "派工日期（YYYY-MM-DD），默认今天"}},
     },
     "get_strategy_advice": {"type": "object", "properties": {}},
+    "create_skill": {
+        "type": "object",
+        "properties": {
+            "name": {"type": "string", "description": "技能标识（唯一 slug，英文/拼音，如 weekly-warning-report）"},
+            "title": {"type": "string", "description": "技能展示名（中文）"},
+            "description": {"type": "string", "description": "一句话说明何时用、做什么"},
+            "instructions": {"type": "string", "description": "执行指引：具体步骤/方法/输出格式"},
+            "category": {"type": "string", "description": "分类，如 排产/预警/报表，默认「通用」"},
+        },
+        "required": ["name", "instructions"],
+    },
+    "list_skills": {
+        "type": "object",
+        "properties": {"category": {"type": "string", "description": "按分类筛选（可选）"}},
+    },
+    "delete_skill": {
+        "type": "object",
+        "properties": {"name": {"type": "string", "description": "要删除的技能 name（标识）或 id"}},
+        "required": ["name"],
+    },
 }
 
 TOOLS: list[Tool] = [
@@ -296,6 +351,9 @@ TOOLS: list[Tool] = [
     Tool("get_oee", "设备与整体 OEE（可用率/性能率/良品率）。", _SCHEMAS["get_oee"], _oee, category="产能"),
     Tool("get_dispatch", "当日派工单（含换型、冻结标识）。", _SCHEMAS["get_dispatch"], _dispatch, category="派工"),
     Tool("get_strategy_advice", "排产策略推荐与可解释因子。", _SCHEMAS["get_strategy_advice"], _advice, category="AI"),
+    Tool("create_skill", "把可复用方法/流程沉淀成技能并写入技能库（同名覆盖更新），供以后复用。", _SCHEMAS["create_skill"], _skill_create, category="技能", read_only=False),
+    Tool("list_skills", "列出技能库里的现有技能（含名称、用途、执行指引）。", _SCHEMAS["list_skills"], _skill_list, category="技能"),
+    Tool("delete_skill", "按 name 或 id 删除技能库里的一个技能。", _SCHEMAS["delete_skill"], _skill_delete, category="技能", read_only=False),
 ]
 
 TOOL_MAP: dict[str, Tool] = {t.name: t for t in TOOLS}

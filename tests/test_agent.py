@@ -185,7 +185,7 @@ def test_readonly_hides_and_blocks_write_tools(monkeypatch):
 
     read_only = {s["function"]["name"] for s in tool_schemas(allow_write=False)}
     assert read_only and not (read_only & WRITE_TOOLS)
-    assert WRITE_TOOLS == {"solve_schedule", "report_progress", "register_event"}
+    assert WRITE_TOOLS == {"solve_schedule", "report_progress", "register_event", "create_skill", "delete_skill"}
     assert {s["function"]["name"] for s in tool_schemas()} >= WRITE_TOOLS
 
     db = SessionLocal()
@@ -199,7 +199,7 @@ def test_readonly_hides_and_blocks_write_tools(monkeypatch):
     assert "未知工具" in execute_tool("nope", db, {}, allow_write=False)["error"]
 
 
-def test_loop_readonly_never_runs_write_tool(monkeypatch):
+def test_loop_readonly_never_runs_write_tool(client, monkeypatch):
     """内置循环只读：不给模型写工具；模型硬调写工具时返回未执行、不落任何改动。"""
     from app.agent import loop
 
@@ -619,3 +619,85 @@ def test_opencode_http_stream_state_errors_and_snapshot_fallback():
     unknown.feed(_part("p_x", "text", "m_unknown", text="不该出现"))
     assert unknown.reply() == ""
 
+
+
+# ---------------------------------------------------------------- 技能库
+
+def test_skills_crud_endpoints(client):
+    """技能库：新建/列表/更新/删除，全局共享、登录可读。"""
+    assert client.get("/api/ai/skills").status_code == 200
+
+    r = client.post("/api/ai/skills", json={
+        "name": "weekly-warning-report",
+        "title": "每周预警周报",
+        "description": "生成每周交期预警周报",
+        "instructions": "1. 调 get_warnings 取三级预警；2. 调 get_risk_radar 取风险雷达；3. 汇总成周报。",
+        "category": "报表",
+    })
+    assert r.status_code == 200, r.text
+    skill = r.json()["skill"]
+    assert skill["name"] == "weekly-warning-report" and skill["source"] == "created"
+
+    assert any(s["id"] == skill["id"] for s in client.get("/api/ai/skills").json())
+
+    r = client.patch(f"/api/ai/skills/{skill['id']}", json={"title": "周报（改）", "enabled": False})
+    assert r.status_code == 200
+    assert r.json()["skill"]["title"] == "周报（改）" and r.json()["skill"]["enabled"] is False
+
+    assert client.delete(f"/api/ai/skills/{skill['id']}").status_code == 200
+    assert all(s["id"] != skill["id"] for s in client.get("/api/ai/skills").json())
+    assert client.delete(f"/api/ai/skills/{skill['id']}").status_code == 404
+
+
+def test_skills_import_json_markdown_plain(client):
+    """导入：JSON / Markdown frontmatter / 纯文本 三种格式都能解析。"""
+    cases = [
+        ({"text": json.dumps({"name": "a-json", "title": "JSON 技能", "description": "d", "instructions": "步骤"})}, "a-json"),
+        ({"text": "---\nname: b-md\ntitle: Markdown 技能\ndescription: md 描述\n---\n1. 第一步\n2. 第二步"}, "b-md"),
+        ({"text": "纯文本技能\n这里是执行步骤"}, "纯文本技能"),
+    ]
+    ids = []
+    for payload, expected in cases:
+        r = client.post("/api/ai/skills/import", json=payload)
+        assert r.status_code == 200, r.text
+        s = r.json()["skill"]
+        assert s["name"] == expected and s["source"] == "imported", s
+        ids.append(s["id"])
+    for sid in ids:
+        client.delete(f"/api/ai/skills/{sid}")
+
+
+def test_skills_rbac_and_validation(operator_client, client):
+    """RBAC：operator 只读；缺少执行指引返回 400。"""
+    assert operator_client.get("/api/ai/skills").status_code == 200
+    assert operator_client.post("/api/ai/skills", json={"name": "x", "instructions": "y"}).status_code == 403
+    assert client.post("/api/ai/skills", json={"name": "x", "instructions": ""}).status_code == 400
+    assert client.post("/api/ai/skills/import", json={"text": "  "}).status_code == 400
+
+
+def test_skill_tools_and_catalog():
+    """工具层：create/list/delete 与 skill_catalog 注入；只读模式拒绝写技能工具。"""
+    from app.agent.skills import normalize_name, skill_catalog
+
+    assert normalize_name(" 每周 预警 (v2) ") == "每周-预警-v2"
+    assert any(t["function"]["name"] == "create_skill" for t in tool_schemas(True))
+    assert not any(t["function"]["name"] == "create_skill" for t in tool_schemas(False))
+
+    db = SessionLocal()
+    try:
+        r = execute_tool("create_skill", db, {"name": "my-skill", "title": "我的技能",
+                                              "instructions": "先查再报"})
+        assert "skill" in r, r
+
+        r = execute_tool("list_skills", db, {})
+        assert any(s["name"] == "my-skill" for s in r["skills"])
+
+        assert "my-skill" in skill_catalog(db)
+
+        r = execute_tool("create_skill", db, {"name": "x", "instructions": "y"}, allow_write=False)
+        assert "error" in r
+
+        r = execute_tool("delete_skill", db, {"name": "my-skill"})
+        assert r.get("deleted") is True
+    finally:
+        db.close()

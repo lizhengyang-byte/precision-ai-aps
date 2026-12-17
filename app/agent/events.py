@@ -37,6 +37,9 @@ TOOL_LABELS: dict[str, str] = {
     "get_oee": "计算 OEE",
     "get_dispatch": "生成派工单",
     "get_strategy_advice": "策略推荐",
+    "create_skill": "新建技能",
+    "list_skills": "读取技能库",
+    "delete_skill": "删除技能",
 }
 
 
@@ -128,6 +131,13 @@ def tool_summary(name: str, result: object) -> str:
         if name == "get_feasibility":
             orders = result.get("orders") or []
             return f"{len(orders)} 单已测算"
+        if name == "create_skill":
+            s = result.get("skill") or {}
+            return f"技能 {s.get('name', '')} {s.get('title', '')}".strip()
+        if name == "list_skills":
+            return f"{len(result.get('skills') or [])} 个技能"
+        if name == "delete_skill":
+            return "已删除技能" if result.get("deleted") else "删除失败"
     except Exception:  # noqa: BLE001 摘要失败不影响主流程
         return ""
     return ""

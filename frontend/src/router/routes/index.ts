@@ -77,13 +77,15 @@ const authRoutes: ElegantConstRoute[] = [
   {
     name: 'agent',
     path: '/agent',
-    component: 'layout.blank$view.agent',
+    component: 'layout.base$view.agent',
     meta: {
       title: '数智员工',
       i18nKey: 'route.agent',
       icon: 'mdi:robot-outline',
       roles: ['admin', 'planner'],
       order: 4,
+      keepAlive: true,
+      fullPage: true,
     },
   },
   {

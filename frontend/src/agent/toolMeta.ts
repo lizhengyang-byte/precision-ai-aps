@@ -16,6 +16,9 @@ export const TOOL_LABELS: Record<string, string> = {
   get_oee: '计算 OEE',
   get_dispatch: '生成派工单',
   get_strategy_advice: '策略推荐',
+  create_skill: '新建技能',
+  list_skills: '读取技能库',
+  delete_skill: '删除技能',
 }
 
 export const TOOL_EXAMPLES: Record<string, string> = {
@@ -34,6 +37,9 @@ export const TOOL_EXAMPLES: Record<string, string> = {
   get_oee: '整体 OEE 是多少？哪台设备最低？',
   get_dispatch: '今天的派工单有哪些？',
   get_strategy_advice: '现在适合用什么排产策略？',
+  create_skill: '把「每周交期预警周报」这套方法沉淀成技能',
+  list_skills: '技能库里现在有哪些可复用方法？',
+  delete_skill: '删除技能 xxx',
 }
 
 export const CATEGORY_ICONS: Record<string, string> = {
@@ -45,13 +51,14 @@ export const CATEGORY_ICONS: Record<string, string> = {
   产能: 'gauge',
   派工: 'dispatch',
   AI: 'sparkles',
+  技能: 'bolt',
 }
 
 export const toolLabel = (name: string) => TOOL_LABELS[name] || name
 export const toolExample = (name: string) => TOOL_EXAMPLES[name] || ''
 
 /** 会改动数据的工具（与后端 app/agent/tools.py 的 WRITE_TOOLS 一致） */
-export const WRITE_TOOLS = new Set(['solve_schedule', 'report_progress', 'register_event'])
+export const WRITE_TOOLS = new Set(['solve_schedule', 'report_progress', 'register_event', 'create_skill', 'delete_skill'])
 
 export const STRATEGY_LABELS: Record<string, string> = {
   auto: '自动推荐',

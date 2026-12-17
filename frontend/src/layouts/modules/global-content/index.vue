@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { KeepAlive, computed } from 'vue';
 import { LAYOUT_SCROLL_EL_ID } from '@/sa/materials';
 import { useAppStore } from '@/store/modules/app';
 import { useRouteStore } from '@/store/modules/route';
@@ -42,15 +42,15 @@ function resetScroll() {
       @after-leave="resetScroll"
       @after-enter="appStore.setContentXScrollable(false)"
     >
-      <KeepAlive :include="routeStore.cacheRoutes" :exclude="routeStore.excludeCacheRoutes">
+        <KeepAlive :key="route.name" :include="routeStore.cacheRoutes" :exclude="routeStore.excludeCacheRoutes">
         <component
           :is="Component"
           v-if="appStore.reloadFlag"
           :key="tabStore.getTabIdByRoute(route)"
-          :class="{ 'p-16px': showPadding }"
+          :class="{ 'p-16px': showPadding && !route.meta.fullPage }"
           class="flex-grow bg-layout transition-300"
         />
-      </KeepAlive>
+        </KeepAlive>
     </Transition>
   </RouterView>
 </template>

@@ -1,4 +1,4 @@
-import type { Component } from 'vue';
+import { defineAsyncComponent, h, type Component } from 'vue';
 import type { RouteRecordRaw } from 'vue-router';
 import type { ElegantConstRoute } from './types';
 
@@ -6,6 +6,20 @@ const LAYOUT_PREFIX = 'layout.';
 const VIEW_PREFIX = 'view.';
 const COMPONENT_SPLIT = '$';
 const LAYOUT_NAME_SUFFIX = '_layout';
+
+/**
+ * 异步视图在加载前没有组件 name，KeepAlive 的 include 无法按路由名匹配。
+ * 包一层同名组件，保证页签切换时草稿、会话和执行轨迹不会因重新挂载而丢失。
+ */
+function namedAsyncView(name: string, loader: () => Promise<Component>): Component {
+  const AsyncView = defineAsyncComponent(loader);
+  return {
+    name,
+    setup() {
+      return () => h(AsyncView);
+    },
+  };
+}
 
 /**
  * 把自定义路由定义转成 vue-router 的路由表（两级结构：父 = 布局，子 = 页面）。
@@ -39,7 +53,7 @@ export function transformElegantRouteToVueRoute(
       const childRoute: RouteRecordRaw = {
         name,
         path: '',
-        component: viewComponent,
+        component: meta?.keepAlive ? namedAsyncView(name, viewComponent) : viewComponent,
         meta: (meta || {}) as RouteRecordRaw['meta'],
         props: props as RouteRecordRaw['props'],
       };

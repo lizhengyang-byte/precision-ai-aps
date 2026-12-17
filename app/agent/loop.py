@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 from ..ai import llm
 from ..ai.config_store import get_config, llm_available
 from .events import tool_label, tool_summary
+from .skills import skill_catalog
 from .tools import execute_tool, tool_schemas
 
 log = logging.getLogger("aps.agent")
@@ -25,7 +26,8 @@ log = logging.getLogger("aps.agent")
 SYSTEM_PROMPT = (
     "你是「一木乐业精密加工车间」的数智排产员工，负责自动排班排产、控制产能、优化生产链路，"
     "并在需要时给出开发建议与改进思路。你可以调用工具查询主数据、测算交期、查看三级预警、"
-    "执行排产、报工、登记异常、查看 KPI/产能/OEE/派工。\n"
+    "执行排产、报工、登记异常、查看 KPI/产能/OEE/派工；也可以把可复用的方法用 create_skill "
+    "沉淀成技能，供以后复用。\n"
     "规则：先查再动；每次只依据工具返回的真实数据回答，不得编造订单、设备或数字；"
     "涉及写操作（排产/报工/登记事件）前先向用户说明将做什么；用简洁中文，先给结论再给依据。"
 )
@@ -85,6 +87,12 @@ def run_agent_stream(db: Session, question: str, history: list[dict] | None = No
     agent_cfg = cfg.get("agent", {})
     max_rounds = int(agent_cfg.get("max_rounds", 8) or 8)
     system = agent_cfg.get("system_prompt") or SYSTEM_PROMPT
+    try:
+        catalog = skill_catalog(db)
+    except Exception:  # noqa: BLE001 技能表缺失/损坏时静默降级，不影响对话
+        catalog = ""
+    if catalog:
+        system = f"{system}\n\n{catalog}"
     if not allow_write:
         system = f"{system}\n{READONLY_HINT}"
 

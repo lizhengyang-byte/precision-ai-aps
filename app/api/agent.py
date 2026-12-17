@@ -20,6 +20,8 @@ from ..ai.config_store import (activate_source, get_config, llm_available, resol
 from ..agent import automation, history, opencode_client, opencode_gen
 from ..agent.events import sse
 from ..agent.loop import run_agent
+from ..agent.skills import (create_skill, delete_skill, import_skill, list_skills,
+                            serialize as serialize_skill, update_skill)
 from ..agent.stream import stream_agent
 from ..agent.tools import TOOLS
 from ..database import SessionLocal, get_db
@@ -102,6 +104,91 @@ def list_tools(user: "object" = Depends(security.get_current_user)) -> list[dict
          "read_only": t.read_only, "enabled": toggles.get(t.name, True)}
         for t in TOOLS
     ]
+
+
+# ---------------------------------------------------------------- 技能库
+
+@router.get("/skills")
+def skill_list(user: "object" = Depends(security.get_current_user),
+               db: Session = Depends(get_db)) -> list[dict]:
+    """技能库列表（登录即可读；技能全局共享）。"""
+    return [serialize_skill(s) for s in list_skills(db)]
+
+
+@router.post("/skills")
+def skill_create(payload: dict, request: Request,
+                 user: "object" = Depends(security.require_roles("planner", "admin")),
+                 db: Session = Depends(get_db)) -> dict:
+    """新建技能（结构化表单）。"""
+    payload = payload or {}
+    skill, err = create_skill(
+        db,
+        name=str(payload.get("name") or ""),
+        title=str(payload.get("title") or ""),
+        description=str(payload.get("description") or ""),
+        instructions=str(payload.get("instructions") or ""),
+        category=str(payload.get("category") or "通用"),
+        source=str(payload.get("source") or "created"),
+        created_by=getattr(user, "username", ""),
+        enabled=bool(payload.get("enabled", True)),
+    )
+    if err:
+        raise HTTPException(400, err)
+    ops.audit(db, user, "ai.skill.create", str(skill.id), {"name": skill.name, "category": skill.category},
+              request.client.host if request.client else "")
+    return {"skill": serialize_skill(skill)}
+
+
+@router.post("/skills/import")
+def skill_import(payload: dict, request: Request,
+                 user: "object" = Depends(security.require_roles("planner", "admin")),
+                 db: Session = Depends(get_db)) -> dict:
+    """导入技能：接受 JSON / Markdown（frontmatter）/ 纯文本。
+
+    请求体两种形式：``{"text": "..."}``（粘贴文本自动解析），或直接给结构化字段。
+    """
+    payload = payload or {}
+    raw = payload.get("text")
+    if raw is None and payload.get("definition") is not None:
+        raw = payload["definition"]
+    if raw is None:
+        raw = {k: v for k, v in payload.items() if k in ("name", "title", "description", "instructions", "category")}
+    skill, err = import_skill(db, raw, created_by=getattr(user, "username", ""))
+    if err:
+        raise HTTPException(400, err)
+    ops.audit(db, user, "ai.skill.import", str(skill.id), {"name": skill.name, "category": skill.category},
+              request.client.host if request.client else "")
+    return {"skill": serialize_skill(skill)}
+
+
+@router.patch("/skills/{skill_id}")
+def skill_update(skill_id: int, payload: dict, request: Request,
+                 user: "object" = Depends(security.require_roles("planner", "admin")),
+                 db: Session = Depends(get_db)) -> dict:
+    """更新技能字段（name/title/description/instructions/category/enabled）。"""
+    payload = payload or {}
+    fields = {k: payload[k] for k in ("name", "title", "description", "instructions", "category") if k in payload}
+    skill, err = update_skill(db, skill_id, **fields)
+    if err:
+        raise HTTPException(400, err)
+    if "enabled" in payload:
+        skill.enabled = bool(payload["enabled"])
+        db.commit()
+        db.refresh(skill)
+    ops.audit(db, user, "ai.skill.update", str(skill.id), {"name": skill.name},
+              request.client.host if request.client else "")
+    return {"skill": serialize_skill(skill)}
+
+
+@router.delete("/skills/{skill_id}")
+def skill_delete(skill_id: int, request: Request,
+                 user: "object" = Depends(security.require_roles("planner", "admin")),
+                 db: Session = Depends(get_db)) -> dict:
+    if not delete_skill(db, skill_id):
+        raise HTTPException(404, "技能不存在")
+    ops.audit(db, user, "ai.skill.delete", str(skill_id), {},
+              request.client.host if request.client else "")
+    return {"ok": True}
 
 
 @router.post("/run")

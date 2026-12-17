@@ -1,8 +1,11 @@
+<script lang="ts">
+export default { name: 'Agent' }
+</script>
+
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, nextTick, onActivated, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue'
+import { onBeforeRouteLeave, useRouter } from 'vue-router'
 import { useAuthStore } from '@/store/modules/auth'
-import { useThemeStore } from '@/store/modules/theme'
 import { agentChatKey, agentArtifactsKey } from './keys'
 import { useAgentChat } from './useAgentChat'
 import { useAgentArtifacts } from './useAgentArtifacts'
@@ -13,11 +16,11 @@ import AgentChatPane from './AgentChatPane.vue'
 import AgentTracePanel from './AgentTracePanel.vue'
 import AgentArtifactsPanel from './AgentArtifactsPanel.vue'
 import AgentAutomations from './AgentAutomations.vue'
+import AgentSkills from './AgentSkills.vue'
 import './agent.css'
 
 const router = useRouter()
 const auth = useAuthStore()
-const theme = useThemeStore()
 
 const artifacts = useAgentArtifacts()
 const chat = useAgentChat({
@@ -31,7 +34,7 @@ const chat = useAgentChat({
 provide(agentChatKey, chat)
 provide(agentArtifactsKey, artifacts)
 
-const view = ref<'chat' | 'automations'>('chat')
+const view = ref<'chat' | 'automations' | 'skills'>('chat')
 const paneRef = ref<InstanceType<typeof AgentChatPane> | null>(null)
 
 const width = ref(window.innerWidth)
@@ -41,6 +44,7 @@ const sideOpen = ref(localStorage.getItem('aps_agent_side') !== '0')
 
 const title = computed(() => {
   if (view.value === 'automations') return '自动巡检'
+  if (view.value === 'skills') return '技能库'
   const s = chat.sessions.find((x) => x.id === chat.chatId)
   return s?.title || '新会话'
 })
@@ -91,6 +95,11 @@ function openAutomations() {
   closeDrawers()
 }
 
+function openSkills() {
+  view.value = 'skills'
+  closeDrawers()
+}
+
 function openSession(id: number) {
   view.value = 'chat'
   void chat.openSession(id)
@@ -118,9 +127,25 @@ function onKeydown(e: KeyboardEvent) {
   }
 }
 
+function attachShortcuts() {
+  document.removeEventListener('keydown', onKeydown)
+  document.addEventListener('keydown', onKeydown)
+}
+
+function detachShortcuts() {
+  document.removeEventListener('keydown', onKeydown)
+}
+
+onBeforeRouteLeave(() => {
+  // 缓存页签失活时不能在后台响应 Ctrl+K/N，也不能继续拦截 Esc。
+  detachShortcuts()
+  return true
+})
+
 onMounted(async () => {
   window.addEventListener('resize', onResize)
-  document.addEventListener('keydown', onKeydown)
+  window.addEventListener('resize', onResize)
+  attachShortcuts()
   if (isCompact.value) {
     railOpen.value = false
     sideOpen.value = false
@@ -141,9 +166,20 @@ onMounted(async () => {
   void chat.loadRuntime()
 })
 
+onActivated(() => {
+  attachShortcuts()
+  attachShortcuts()
+  // 页签缓存会保留组件与流式请求；恢复时重新计算可用宽度。
+  onResize()
+  nextTick(() => {
+    if (view.value === 'chat') paneRef.value?.scrollBottom()
+  })
+})
+
 onBeforeUnmount(() => {
   window.removeEventListener('resize', onResize)
-  document.removeEventListener('keydown', onKeydown)
+  window.removeEventListener('resize', onResize)
+  detachShortcuts()
   chat.dispose()
 })
 </script>
@@ -156,6 +192,7 @@ onBeforeUnmount(() => {
         :view="view"
         @new="startNew"
         @open-automations="openAutomations"
+        @open-skills="openSkills"
         @open-session="openSession"
         @focus="focusComposer"
         @close="toggleRail"
@@ -178,14 +215,6 @@ onBeforeUnmount(() => {
           <span v-if="chat.streaming" class="wb-title-sub">{{ chat.elapsed }}s</span>
         </div>
         <div class="wb-actions">
-          <NTooltip placement="bottom">
-            <template #trigger>
-              <button class="wb-icon-btn" aria-label="切换主题" @click="theme.toggleDarkMode({ x: $event.clientX, y: $event.clientY })">
-                <SvgIcon :icon="theme.darkMode ? 'sun' : 'moon'" class="text-16px" />
-              </button>
-            </template>
-            {{ theme.darkMode ? '切换到亮色' : '切换到暗色' }}
-          </NTooltip>
           <NTooltip v-if="auth.isAdmin" placement="bottom">
             <template #trigger>
               <button class="wb-icon-btn" aria-label="AI 配置" @click="router.push('/ai')">
@@ -207,15 +236,13 @@ onBeforeUnmount(() => {
             </template>
             {{ sideOpen ? '收起右栏' : '展开右栏' }}
           </NTooltip>
-          <button class="wb-back" @click="router.push('/dashboard')">
-            <SvgIcon icon="arrowLeft" class="text-14px" />返回看板
-          </button>
         </div>
       </header>
 
       <div class="wb-body">
         <AgentChatPane v-if="view === 'chat'" ref="paneRef" />
-        <AgentAutomations v-else @followup="onFollowup" @close="view = 'chat'" />
+        <AgentAutomations v-else-if="view === 'automations'" @followup="onFollowup" @close="view = 'chat'" />
+        <AgentSkills v-else @close="view = 'chat'" />
       </div>
     </section>
 
@@ -238,16 +265,16 @@ onBeforeUnmount(() => {
 .wb-center { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--panel); }
 .wb-body { flex: 1; min-height: 0; display: flex; flex-direction: column; position: relative; }
 
-/* 窄屏：左右栏改为抽屉 */
+/* 嵌入框架后，抽屉限制在数智员工内容区内，不遮挡系统菜单和页签。 */
 .compact .wb-rail, .compact .wb-side {
-  position: fixed; top: 0; bottom: 0; z-index: 60; display: flex; box-shadow: var(--shadow-pop);
+  position: absolute; top: 0; bottom: 0; z-index: 60; display: flex; box-shadow: var(--shadow-pop);
   transition: transform 0.28s var(--ease-out);
 }
 .compact .wb-rail { left: 0; transform: translateX(-100%); }
 .compact .wb-side { right: 0; width: min(var(--side-w), 92vw); transform: translateX(100%); }
 .compact .wb-rail.open, .compact .wb-side.open { transform: none; }
 .wb-scrim {
-  position: fixed; inset: 0; z-index: 55; background: rgba(2, 6, 16, 0.42);
+  position: absolute; inset: 0; z-index: 55; background: rgba(2, 6, 16, 0.42);
   backdrop-filter: blur(2px); -webkit-backdrop-filter: blur(2px);
 }
 

@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, inject, nextTick, ref, watch } from 'vue'
-import type { DropdownOption } from 'naive-ui'
+import { computed, h, inject, nextTick, ref, watch } from 'vue'
+import { NText, type DropdownOption } from 'naive-ui'
 import { toast } from '../toast'
 import { agentChatKey } from './keys'
 import { ENGINES } from './useAgentChat'
@@ -27,16 +27,22 @@ const engineNote = computed(() => {
   return `${chat.runtime.source ? chat.runtime.source + ' · ' : ''}${chat.runtime.model}`
 })
 
+function optionLabel(title: string, description: string) {
+  return () => h('div', { class: 'composer-dropdown-option' }, [
+    h('span', { class: 'composer-dropdown-option__title' }, title),
+    h(NText, { depth: 3, class: 'composer-dropdown-option__description' }, () => description),
+  ])
+}
+
 const modeOptions = computed<DropdownOption[]>(() => [
-  { label: '只读', key: 'read', icon: () => '只能查询与分析' },
-  { label: '可执行', key: 'write', icon: () => '允许排产 / 报工 / 登记异常' },
+  { label: optionLabel('只读', '只能查询与分析'), key: 'read' },
+  { label: optionLabel('可执行', '允许排产 / 报工 / 登记异常'), key: 'write' },
 ])
 
 const engineOptions = computed<DropdownOption[]>(() =>
   ENGINES.map((e) => ({
-    label: e.label,
+    label: optionLabel(e.label, e.key === 'auto' ? '自动选择' : e.key === 'local' ? '内置循环' : '多轮会话'),
     key: e.key,
-    icon: () => (e.key === 'auto' ? '自动选择' : e.key === 'local' ? '内置循环' : '多轮会话'),
   })),
 )
 
@@ -131,7 +137,15 @@ defineExpose({ focus })
     <div class="toolbar">
       <div class="tb-left">
         <!-- 引用上下文 -->
-        <NPopover v-model:show="pickerShow" trigger="click" placement="top-start" :width="360" raw @update:show="onPickerShow">
+        <NPopover
+          v-model:show="pickerShow"
+          trigger="click"
+          placement="top-start"
+          :width="360"
+          raw
+          content-class="agent-context-popover"
+          @update:show="onPickerShow"
+        >
           <template #trigger>
             <NButton quaternary circle size="small" class="tb-ctrl" title="引用上下文：订单 / 设备 / 人员 / 当前版本">
               <template #icon>
@@ -192,6 +206,22 @@ defineExpose({ focus })
     </div>
   </div>
 </template>
+
+<style>
+/* 下拉挂到 body，样式不能放在 scoped 里 */
+.composer-dropdown-option { display: flex; flex-direction: column; gap: 2px; padding: 3px 0; }
+.composer-dropdown-option__title { font-size: 13px; line-height: 1.35; color: var(--text-bright); }
+.composer-dropdown-option__description { font-size: 11px; line-height: 1.35; }
+
+/* raw Popover 不带容器样式，需显式提供不透明背景，避免透出下面的对话内容。 */
+.agent-context-popover {
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--panel);
+  box-shadow: var(--shadow-pop);
+  isolation: isolate;
+}
+</style>
 
 <style scoped>
 .composer {
