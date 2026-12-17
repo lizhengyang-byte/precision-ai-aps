@@ -14,16 +14,22 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
 from .. import ops, security
-from ..ai import llm
-from ..ai.config_store import (activate_source, get_config, llm_available, resolve_llm, set_config,
-                               source_by_id)
 from ..agent import automation, history, opencode_client, opencode_gen
 from ..agent.events import sse
 from ..agent.loop import run_agent
-from ..agent.skills import (create_skill, delete_skill, import_skill, list_skills,
-                            serialize as serialize_skill, update_skill)
+from ..agent.skills import create_skill, delete_skill, import_skill, list_skills, update_skill
+from ..agent.skills import serialize as serialize_skill
 from ..agent.stream import stream_agent
 from ..agent.tools import TOOLS
+from ..ai import llm
+from ..ai.config_store import (
+    activate_source,
+    get_config,
+    llm_available,
+    resolve_llm,
+    set_config,
+    source_by_id,
+)
 from ..database import SessionLocal, get_db
 from ..models_ext import AgentAutomation, AgentAutomationRun
 

@@ -56,8 +56,14 @@ def test_plan_lifecycle_and_rollback(client):
 
 
 def test_dispatch_oee_capacity(client):
-    client.post("/api/schedule/solve", json={"strategy": "balanced", "time_limit": 2})
-    dispatch = client.get("/api/dispatch").json()
+    version = client.post("/api/schedule/solve", json={"strategy": "balanced", "time_limit": 2}).json()
+    current = client.get("/api/schedule/current").json()
+    assert current["version"]["id"] == version["id"]
+    assert current["assignments"]
+    # 默认派工单只查自然日“今天”；计划可能从物料齐套日开始，不能假定一定包含今天。
+    day = min(a["start"] for a in current["assignments"])[:10]
+    dispatch = client.get("/api/dispatch", params={"day": day}).json()
+    assert dispatch["date"] == day
     assert dispatch["cards"] and "changeover" in dispatch["cards"][0]
     oee = client.get("/api/oee").json()
     assert 0 <= oee["overall"]["oee"] <= 1 and oee["machines"]

@@ -11,9 +11,9 @@ from types import SimpleNamespace
 import pytest
 
 from app.agent import automation, events, opencode_client, opencode_http
+from app.agent.tools import TOOLS, WRITE_TOOLS, execute_tool, tool_schemas
 from app.ai import config_store, llm
 from app.ai.config_store import get_config, mask
-from app.agent.tools import TOOLS, WRITE_TOOLS, execute_tool, tool_schemas
 from app.database import SessionLocal
 from app.models_ext import AgentAutomation
 

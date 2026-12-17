@@ -16,7 +16,8 @@ from .. import models, ops, services
 from ..ai.config_store import tool_enabled
 from ..ai.insight import due_warnings, risk_radar
 from ..feasibility import feasibility_forecast
-from .skills import create_skill, delete_skill, list_skills, serialize as serialize_skill
+from .skills import create_skill, delete_skill, list_skills
+from .skills import serialize as serialize_skill
 
 
 @dataclass

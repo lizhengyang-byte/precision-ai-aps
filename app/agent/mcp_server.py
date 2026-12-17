@@ -25,7 +25,7 @@ import mcp.types as types  # noqa: E402
 from mcp.server import Server  # noqa: E402
 
 from ..database import SessionLocal, init_db  # noqa: E402
-from .tools import TOOLS, TOOL_MAP, execute_tool  # noqa: E402
+from .tools import TOOL_MAP, TOOLS, execute_tool  # noqa: E402
 
 log = logging.getLogger("aps.mcp")
 
