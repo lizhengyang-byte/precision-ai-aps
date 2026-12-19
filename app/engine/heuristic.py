@@ -47,8 +47,8 @@ def _operator_start(unavailable: list[tuple[int, int]], busy: list[tuple[int, in
     return t
 
 
-def _align_window(windows: list[tuple[int, int]], start: int, duration: int) -> int:
-    """把开工时间推到能完整容纳该工序的班次内（不跨班、不被休息日打断）。"""
+def _align_window(windows: list[tuple[int, int]], start: int, duration: int) -> int | None:
+    """把开工时间推到能完整容纳该工序的班次内；找不到时明确返回不可排。"""
     if not windows:
         return start
     for win_start, win_end in windows:
@@ -58,7 +58,7 @@ def _align_window(windows: list[tuple[int, int]], start: int, duration: int) -> 
             return win_start
         if start <= win_end - duration:
             return start
-    return start
+    return None
 
 
 def solve_heuristic(problem: Problem, group_families: bool = False) -> dict:
@@ -104,6 +104,12 @@ def solve_heuristic(problem: Problem, group_families: bool = False) -> dict:
     fixed_end_by_key = {f.key: f.end for f in problem.fixed}
 
     for oid in order_ids:
+        items = tasks_by_order[oid]
+        first_fixed = next((i for i, task in enumerate(items) if task.key in fixed_keys), None)
+        if first_fixed is not None and any(t.key not in fixed_keys for t in items[:first_fixed]):
+            reason = "冻结后道之前仍有未执行前道，需先解除冻结或处理工艺路线"
+            unscheduled.extend({"task": t.key, "reason": reason} for t in items if t.key not in fixed_keys)
+            continue
         chain_end = max(
             (fixed_end_by_key.get(t.key, 0) for t in tasks_by_order[oid] if t.key in fixed_keys),
             default=0,
@@ -113,8 +119,18 @@ def solve_heuristic(problem: Problem, group_families: bool = False) -> dict:
                 chain_end = max(chain_end, fixed_end_by_key[task.key])
                 continue
             if not task.pairs:
-                unscheduled.append({"task": task.key, "reason": "没有同时满足设备能力与人员技能的可用组合"})
-                continue
+                reason = "没有同时满足设备能力与人员技能的可用组合"
+                unscheduled.append({"task": task.key, "reason": reason})
+                for successor in tasks_by_order[oid]:
+                    if successor.seq > task.seq and successor.key not in fixed_keys:
+                        unscheduled.append({"task": successor.key, "reason": f"前道 {task.key} 未排入，不能跳序"})
+                break
+            if task.min_start < 0 or task.min_start + task.duration > problem.horizon:
+                unscheduled.append({"task": task.key, "reason": "超出排产视野"})
+                for successor in tasks_by_order[oid]:
+                    if successor.seq > task.seq and successor.key not in fixed_keys:
+                        unscheduled.append({"task": successor.key, "reason": f"前道 {task.key} 未排入，不能跳序"})
+                break
             earliest = max(task.min_start, chain_end)
             best = None
             for mid, wid in task.pairs:
@@ -125,9 +141,14 @@ def solve_heuristic(problem: Problem, group_families: bool = False) -> dict:
                     o_start = _operator_start(operator_unavailable[wid], operator_busy[wid],
                                               m_start, task.duration, capacity[wid])
                     nxt = _align_window(problem.windows, max(m_start, o_start), task.duration)
+                    if nxt is None:
+                        cand = None
+                        break
                     if nxt == cand:
                         break
                     cand = nxt
+                if cand is None or cand + task.duration > problem.horizon:
+                    continue
                 finish = cand + task.duration
                 load = len(machine_blocks[mid])
                 # 首选设备优先：补位等级按 60 分钟/级计入成本
@@ -135,8 +156,11 @@ def solve_heuristic(problem: Problem, group_families: bool = False) -> dict:
                 if best is None or score < best[0]:
                     best = (score, mid, wid, cand, finish)
             if best is None:
-                unscheduled.append({"task": task.key, "reason": "无可用资源"})
-                continue
+                unscheduled.append({"task": task.key, "reason": "视野内无满足日历与资源的可用时段"})
+                for successor in tasks_by_order[oid]:
+                    if successor.seq > task.seq and successor.key not in fixed_keys:
+                        unscheduled.append({"task": successor.key, "reason": f"前道 {task.key} 未排入，不能跳序"})
+                break
             _, mid, wid, start, finish = best
             machine_blocks[mid].append((start, finish))
             operator_busy[wid].append((start, finish))

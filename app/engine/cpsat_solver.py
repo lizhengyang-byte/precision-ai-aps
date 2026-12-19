@@ -37,26 +37,54 @@ def solve_cpsat(problem: Problem, weights: dict | None = None, time_limit: float
     weights = {**DEFAULT_WEIGHTS, **(weights or {})}
     started = time.perf_counter()
     horizon = int(max(problem.horizon, 1))
+    # 已完工历史可能越过本次滚动视野；固定区间不被新 horizon 截断，也不能约束失败。
+    model_horizon = max([horizon, *(int(f.end) for f in problem.fixed), *(t.due for t in problem.tasks)], default=horizon)
     model = cp_model.CpModel()
 
     machine_intervals: dict[int, list] = defaultdict(list)
     operator_intervals: dict[int, list] = defaultdict(list)
 
-    # 冻结工序作为固定区间占用资源
+    # 冻结工序作为固定区间占用资源，同时保留在结果与工艺顺序图中。
+    fixed_by_key = {fixed.key: fixed for fixed in problem.fixed}
+    fixed_ends: dict[str, int] = {}
+    fixed_assignments: dict[str, dict] = {}
     for fixed in problem.fixed:
         iv = model.NewFixedSizeIntervalVar(int(fixed.start), int(fixed.duration), f"fx_{fixed.key}")
         machine_intervals[fixed.machine_id].append(iv)
         operator_intervals[fixed.operator_id].append(iv)
+        fixed_ends[fixed.key] = fixed.end
+        fixed_assignments[fixed.key] = {
+            "machine_id": fixed.machine_id, "operator_id": fixed.operator_id,
+            "start": fixed.start, "end": fixed.end, "frozen": True,
+        }
 
     starts, ends = {}, {}
     choice_vars: dict[tuple[str, int, int]] = {}
-    fixed_keys = {f.key for f in problem.fixed}
+    fixed_keys = set(fixed_by_key)
+    blocked_orders: dict[int, str] = {}
+    task_by_key = {t.key: t for t in problem.tasks}
+    by_order: dict[int, list] = defaultdict(list)
     for task in problem.tasks:
-        if not task.pairs or task.key in fixed_keys:
+        by_order[task.order_id].append(task)
+    for items in by_order.values():
+        items.sort(key=lambda t: t.seq)
+        first_fixed = next((i for i, task in enumerate(items) if task.key in fixed_keys), None)
+        if first_fixed is not None and any(t.key not in fixed_keys for t in items[:first_fixed]):
+            blocked_orders[items[0].order_id] = "冻结后道之前仍有未执行前道，需先解除冻结或处理工艺路线"
+    for task in sorted(problem.tasks, key=lambda t: (t.order_id, t.seq)):
+        if task.key in fixed_keys:
+            continue
+        if task.order_id in blocked_orders:
+            continue
+        if not task.pairs:
+            blocked_orders[task.order_id] = f"{task.key} 无满足能力/技能的资源组合"
             continue
         duration = max(1, int(task.duration))
+        if task.min_start < 0 or task.min_start + duration > horizon:
+            blocked_orders[task.order_id] = f"{task.key} 超出排产视野"
+            continue
         start = model.NewIntVar(int(task.min_start), max(int(task.min_start), horizon - duration), f"s_{task.key}")
-        end = model.NewIntVar(duration, horizon, f"e_{task.key}")
+        end = model.NewIntVar(duration, model_horizon, f"e_{task.key}")
         model.Add(end == start + duration)
         starts[task.key], ends[task.key] = start, end
         if problem.windows:
@@ -80,15 +108,19 @@ def solve_cpsat(problem: Problem, weights: dict | None = None, time_limit: float
             choice_vars[(task.key, mid, wid)] = present
         model.AddExactlyOne(choices)
 
-    # 工序先后顺序
+    # 工序先后顺序：冻结工序也是路由节点，无资源前道会在下方传播未排原因。
     by_order: dict[int, list] = defaultdict(list)
     for task in problem.tasks:
-        if task.key in starts:
-            by_order[task.order_id].append(task)
-    for items in by_order.values():
+        by_order[task.order_id].append(task)
+    for oid, items in by_order.items():
+        if oid in blocked_orders:
+            continue
         items.sort(key=lambda t: t.seq)
         for prev, cur in zip(items, items[1:]):
-            model.Add(starts[cur.key] >= ends[prev.key])
+            if prev.key in ends and cur.key in ends:
+                model.Add(starts[cur.key] >= ends[prev.key])
+            elif prev.key in fixed_ends and cur.key in starts:
+                model.Add(starts[cur.key] >= int(fixed_ends[prev.key]))
 
     # 设备不可用区间（故障/保养）
     for mid, center in problem.machines.items():
@@ -121,9 +153,12 @@ def solve_cpsat(problem: Problem, weights: dict | None = None, time_limit: float
     # 拖期（按客户要求交期）
     tardiness_vars = []
     for oid, items in by_order.items():
-        last = items[-1]
-        due = last.due or horizon
-        late = model.NewIntVar(0, horizon, f"late_{oid}")
+        scheduled_items = [t for t in items if t.key in ends]
+        if not scheduled_items:
+            continue
+        last = scheduled_items[-1]
+        due = task_by_key[items[-1].key].due or horizon
+        late = model.NewIntVar(0, model_horizon, f"late_{oid}")
         model.Add(late >= ends[last.key] - int(due))
         tardiness_vars.append((late, last.weight))
 
@@ -139,7 +174,7 @@ def solve_cpsat(problem: Problem, weights: dict | None = None, time_limit: float
         except Exception:
             pass
 
-    makespan = model.NewIntVar(0, horizon, "makespan")
+    makespan = model.NewIntVar(0, model_horizon, "makespan")
     if ends:
         model.AddMaxEquality(makespan, list(ends.values()))
     else:
@@ -149,7 +184,6 @@ def solve_cpsat(problem: Problem, weights: dict | None = None, time_limit: float
     objective_terms.append(weights["makespan"] * makespan)
     objective_terms.extend(weights["flow"] * s for s in starts.values())
     # 设备补位罚项：优先等级越高（补位/紧急）代价越大
-    task_by_key = {t.key: t for t in problem.tasks}
     for (key, mid, _wid), present in choice_vars.items():
         penalty = task_by_key[key].machine_penalty.get(mid, 0)
         if penalty:
@@ -159,8 +193,8 @@ def solve_cpsat(problem: Problem, weights: dict | None = None, time_limit: float
         if task.key in starts and task.disturbance_weight > 0 and task.prev_start is not None:
             moved = model.NewBoolVar(f"mv_{task.key}")
             prev = int(task.prev_start)
-            model.Add(starts[task.key] - prev <= horizon * moved)
-            model.Add(prev - starts[task.key] <= horizon * moved)
+            model.Add(starts[task.key] - prev <= model_horizon * moved)
+            model.Add(prev - starts[task.key] <= model_horizon * moved)
             objective_terms.append(task.disturbance_weight * moved)
 
     model.Minimize(sum(objective_terms))
@@ -172,15 +206,16 @@ def solve_cpsat(problem: Problem, weights: dict | None = None, time_limit: float
     status = solver.Solve(model)
     if status not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
         return {
-            "assignments": {},
-            "unscheduled": [{"task": t.key, "reason": "约束求解无可行解"} for t in problem.tasks],
+            "assignments": dict(fixed_assignments),
+            "unscheduled": [{"task": t.key, "reason": "约束求解无可行解"} for t in problem.tasks
+                            if t.key not in fixed_assignments],
             "status": solver.StatusName(status),
             "solver": "cp-sat",
             "solve_seconds": round(time.perf_counter() - started, 3),
             "objective": {},
         }
 
-    assignments: dict[str, dict] = {}
+    assignments: dict[str, dict] = dict(fixed_assignments)
     for task in problem.tasks:
         if task.key not in starts:
             continue
@@ -196,9 +231,16 @@ def solve_cpsat(problem: Problem, weights: dict | None = None, time_limit: float
                 }
                 break
 
+    unscheduled = []
+    for task in sorted(problem.tasks, key=lambda t: (t.order_id, t.seq)):
+        if task.key in assignments:
+            continue
+        reason = blocked_orders.get(task.order_id) or "约束未能为该工序分配资源"
+        unscheduled.append({"task": task.key, "reason": reason})
+
     return {
         "assignments": assignments,
-        "unscheduled": [],
+        "unscheduled": unscheduled,
         "status": solver.StatusName(status),
         "solver": "cp-sat",
         "solve_seconds": round(time.perf_counter() - started, 3),

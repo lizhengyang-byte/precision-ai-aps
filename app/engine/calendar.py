@@ -27,10 +27,11 @@ class ShopCalendar:
         self.workdays = set(workdays)
         # 默认设备日历：全天 24H
         self.windows = workday_windows or [(0, 24 * 60)]
+        self.days = max(0, int(days))
         self.segments: list[tuple[int, int, datetime, datetime]] = []
         total = 0
         base: date = self.start.date()
-        for i in range(days):
+        for i in range(self.days):
             d = base + timedelta(days=i)
             if d.weekday() not in self.workdays:
                 continue
@@ -86,17 +87,23 @@ class ShopCalendar:
         """每日 04:00-08:00 无人窗口，转为可生产分钟下的不可用区间（用于人员约束）。"""
         blocks: list[tuple[int, int]] = []
         base: date = self.start.date()
-        for i in range(len(self.segments)):
+        for i in range(self.days):
             d = base + timedelta(days=i)
-            if d.weekday() not in self.workdays:
-                continue
+            # 无人窗口按自然日生成，不能用工作段数量推算日期（周日没有 segment）。
             b = datetime.combine(d, time()) + timedelta(minutes=gap_start)
             e = datetime.combine(d, time()) + timedelta(minutes=gap_end)
             if e <= self.start:
                 continue
             if b < self.start:
                 b = self.start
-            bs, es = self.to_wm(b), self.to_wm(e)
-            if es > bs:
+            # 非工作日、非零点起始和自定义班次下，自然时间差不是生产分钟。
+            # 只截取无人窗口与真实工作段的重叠部分，再沿该段生产坐标换算。
+            for seg_start, _, wall_start, wall_end in self.segments:
+                overlap_start = max(b, wall_start)
+                overlap_end = min(e, wall_end)
+                if overlap_end <= overlap_start:
+                    continue
+                bs = seg_start + int((overlap_start - wall_start).total_seconds() // 60)
+                es = seg_start + int((overlap_end - wall_start).total_seconds() // 60)
                 blocks.append((bs, es))
         return blocks
