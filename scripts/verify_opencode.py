@@ -106,12 +106,15 @@ def main() -> None:
                 "from app.database import init_db; from app.security import bootstrap_admin; "
                 "from app.database import SessionLocal; init_db(); bootstrap_admin(SessionLocal())"
             )], cwd=ROOT, env=env, check=True, timeout=30)
-            subprocess.run([sys.executable, "-c", "from app.agent.opencode_gen import write_project_files; write_project_files()"],
-                           cwd=ROOT, env=env, check=True, timeout=30)
+            subprocess.run([sys.executable, "-c", (
+                "from pathlib import Path; import sys; "
+                "from app.agent.opencode_gen import write_project_files; write_project_files(Path(sys.argv[1]))"
+            ), str(temp_path / "opencode-project")], cwd=ROOT, env=env, check=True, timeout=30)
+            project = temp_path / "opencode-project"
             command = ["opencode", "run", "--format", "json", "--pure", "--print-logs", "--log-level", "ERROR",
-                       "--model", "aps/local-test-model",
+                       "--dir", str(project), "--model", "aps/local-test-model",
                        "请查询当前 KPI，并检索受控文档中的冻结规则；只做只读查询，最后给出简短结论。"]
-            proc = subprocess.run(command, cwd=ROOT, env=env, stdin=subprocess.DEVNULL,
+            proc = subprocess.run(command, cwd=project, env=env, stdin=subprocess.DEVNULL,
                                   capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=90)
             events = []
             for line in proc.stdout.splitlines():
