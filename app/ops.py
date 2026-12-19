@@ -13,6 +13,8 @@ from collections import defaultdict
 from datetime import datetime, timedelta
 
 from fastapi import HTTPException
+from sqlalchemy import update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from . import models, services
@@ -23,7 +25,9 @@ SHIFT_MINUTES = 12 * 60
 
 # ---------------------------------------------------------------- 审计
 
-def audit(db: Session, user: User | None, action: str, target: str = "", detail: dict | None = None, ip: str = "") -> None:
+def add_audit(db: Session, user: User | None, action: str, target: str = "",
+              detail: dict | None = None, ip: str = "") -> None:
+    """把审计并入调用方当前事务；业务记录与审计必须一起提交或回滚。"""
     db.add(
         AuditLog(
             actor=getattr(user, "username", "system") or "system",
@@ -34,6 +38,11 @@ def audit(db: Session, user: User | None, action: str, target: str = "", detail:
             ip=ip,
         )
     )
+
+
+def audit(db: Session, user: User | None, action: str, target: str = "", detail: dict | None = None, ip: str = "") -> None:
+    """独立审计入口（登录等无业务事务的动作）；业务写入使用 add_audit。"""
+    add_audit(db, user, action, target, detail, ip)
     db.commit()
 
 
@@ -77,8 +86,8 @@ def _transition(db: Session, version: models.ScheduleVersion, to: str, user: Use
         raise HTTPException(409, f"当前状态 {current} 不允许变更为 {to}")
     version.status = to
     db.add(PlanApproval(version_id=version.id, status=to, actor=user.username, note=note))
+    add_audit(db, user, f"plan.{to}", f"version#{version.id}", {"from": current, "note": note}, ip)
     db.commit()
-    audit(db, user, f"plan.{to}", f"version#{version.id}", {"from": current, "note": note}, ip)
     return services.serialize_version(version, with_assignments=False)
 
 
@@ -100,33 +109,63 @@ def publish(db: Session, version_id: int, user: User, note: str = "", ip: str = 
         raise HTTPException(409, f"版本状态 {version.status} 不可发布，需先审批")
     if version.status == "submitted" and user.role != "admin":
         raise HTTPException(403, "提交状态的计划需计划主管审批后才能发布")
-    for other in db.query(models.ScheduleVersion).filter(models.ScheduleVersion.status == "published").all():
-        other.status = "archived"
-    version.status = "published"
-    db.add(PlanApproval(version_id=version.id, status="published", actor=user.username, note=note))
-    db.commit()
-    audit(db, user, "plan.published", f"version#{version.id}", {"note": note}, ip)
+    if not version.assignments:
+        raise HTTPException(409, "空计划不能发布")
+    unresolved = version.metrics.get("unscheduled") or []
+    if unresolved:
+        raise HTTPException(409, f"仍有 {len(unresolved)} 道工序未排入，需处理后再发布")
+    allowed_from = ["approved"] if version.status == "approved" else ["submitted", "approved"]
+    db.flush()
+    try:
+        # 先归档旧基线，再原子认领目标版本；任一冲突整体回滚。
+        db.execute(
+            update(models.ScheduleVersion)
+            .where(models.ScheduleVersion.status == "published", models.ScheduleVersion.id != version.id)
+            .values(status="archived")
+        )
+        claimed = db.execute(
+            update(models.ScheduleVersion)
+            .where(models.ScheduleVersion.id == version.id, models.ScheduleVersion.status.in_(allowed_from))
+            .values(status="published")
+        )
+        if claimed.rowcount != 1:
+            db.rollback()
+            raise HTTPException(409, "版本已被其他审批操作处理，请刷新后重试")
+        db.add(PlanApproval(version_id=version.id, status="published", actor=user.username, note=note))
+        add_audit(db, user, "plan.published", f"version#{version.id}", {"note": note}, ip)
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(409, "发布与现场报工发生冲突，请刷新后重试") from exc
+    except Exception:
+        db.rollback()
+        raise
     return services.serialize_version(version, with_assignments=False)
 
 
 def rollback(db: Session, version_id: int, user: User, note: str = "", ip: str = "") -> dict:
-    """把历史版本克隆为新的执行版本，历史记录保持不变。"""
+    """从历史版本生成待审批草稿；现场实绩继续以当前发布基线为准。"""
     target = _version_or_404(db, version_id)
+    if target.status == "published":
+        raise HTTPException(409, "目标版本已是当前执行基线，无需回滚")
     current = services.current_version(db)
+    baseline = services.execution_version(db)
     clone = models.ScheduleVersion(
         strategy=target.strategy,
         solver=target.solver,
-        status="published",
+        status="ok",
         time_limit=target.time_limit,
         solve_seconds=0,
         horizon_start=target.horizon_start,
-        note=f"回滚至版本 #{target.id}：{note}".strip("："),
+        note=f"回滚至版本 #{target.id}（待审批）：{note}".strip("："),
         parent_id=current.id if current else None,
         objective=target.objective,
     )
     db.add(clone)
     db.flush()
+    baseline_items = {a.task_key: a for a in (baseline.assignments if baseline else [])}
     for a in target.assignments:
+        actual = baseline_items.get(a.task_key)
         db.add(
             models.Assignment(
                 version_id=clone.id,
@@ -146,22 +185,20 @@ def rollback(db: Session, version_id: int, user: User, note: str = "", ip: str =
                 end=a.end,
                 quantity=a.quantity,
                 priority=a.priority,
-                status=a.status,
-                frozen=True,
+                # 数量、状态、工时只允许从当前执行基线继承，不能回放历史快照。
+                status=actual.status if actual else "planned",
+                frozen=bool(actual and actual.status in ("doing", "done")),
                 first_article_minutes=a.first_article_minutes,
-                good_qty=a.good_qty,
-                scrap_qty=a.scrap_qty,
-                actual_start=a.actual_start,
-                actual_end=a.actual_end,
-                actual_minutes=a.actual_minutes,
+                good_qty=actual.good_qty if actual else 0,
+                scrap_qty=actual.scrap_qty if actual else 0,
+                actual_start=actual.actual_start if actual else None,
+                actual_end=actual.actual_end if actual else None,
+                actual_minutes=actual.actual_minutes if actual else 0,
             )
         )
-    clone.metrics = target.metrics
-    for other in db.query(models.ScheduleVersion).filter(models.ScheduleVersion.status == "published").all():
-        if other.id != clone.id:
-            other.status = "archived"
+    clone.metrics = dict(target.metrics or {})
+    add_audit(db, user, "plan.rollback_draft", f"version#{clone.id}", {"from": target.id, "note": note}, ip)
     db.commit()
-    audit(db, user, "plan.rolled_back", f"version#{clone.id}", {"from": target.id, "note": note}, ip)
     return services.serialize_version(clone, with_assignments=False)
 
 
@@ -187,9 +224,11 @@ def plan_state(db: Session) -> dict:
 # ---------------------------------------------------------------- 派工单
 
 def dispatch(db: Session, day: str | None = None) -> dict:
-    version = services.current_version(db)
+    version = services.execution_version(db)
     if not version:
-        return {"date": day, "machines": [], "summary": {"tasks": 0, "overdue": 0}}
+        return {"date": day, "version_id": None, "machines": [], "cards": [],
+                "summary": {"tasks": 0, "overdue": 0, "changeovers": 0},
+                "message": "尚无已发布计划，不能生成执行派工单"}
     target = datetime.fromisoformat(day).date() if day else datetime.now().date()
     families: dict[str, str] = {}
     for a in version.assignments:
@@ -256,7 +295,7 @@ def _available_minutes(start: datetime, end: datetime) -> float:
 
 
 def oee(db: Session) -> dict:
-    version = services.current_version(db)
+    version = services.execution_version(db)
     if not version:
         return {"overall": {}, "machines": [], "basis": "无排产版本"}
     kpis = version.metrics.get("kpis", {})
@@ -314,7 +353,7 @@ def oee(db: Session) -> dict:
 
 
 def capacity_forecast(db: Session, days: int = 7) -> dict:
-    version = services.current_version(db)
+    version = services.execution_version(db)
     if not version:
         return {"days": [], "summary": {}}
     today = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)

@@ -57,8 +57,7 @@ def login(payload: LoginIn, request: Request, db: Session = Depends(get_db)):
         ops.audit(db, None, "auth.failed", payload.username, {"attempts": fails}, _client(request))
         raise HTTPException(401, "账号或口令错误")
     _FAILS.pop(key, None)
-    security.touch_login(db, user)
-    ops.audit(db, user, "auth.login", user.username, {"role": user.role}, _client(request))
+    security.touch_login(db, user, _client(request))
     return {
         "token": security.create_token(user.username, user.role),
         "token_type": "bearer",
@@ -79,8 +78,8 @@ def change_password(payload: ChangePasswordIn, request: Request,
         raise HTTPException(400, "原口令不正确")
     user.password_hash = security.hash_password(payload.new_password)
     user.must_change_password = False
+    ops.add_audit(db, user, "auth.password_changed", user.username, {}, _client(request))
     db.commit()
-    ops.audit(db, user, "auth.password_changed", user.username, {}, _client(request))
     return {"ok": True}
 
 
@@ -98,8 +97,8 @@ def create_user(payload: CreateUserIn, request: Request,
         raise HTTPException(409, "账号已存在")
     db.add(User(username=payload.username, full_name=payload.full_name, role=payload.role,
                 password_hash=security.hash_password(payload.password), must_change_password=True))
+    ops.add_audit(db, user, "user.created", payload.username, {"role": payload.role}, _client(request))
     db.commit()
-    ops.audit(db, user, "user.created", payload.username, {"role": payload.role}, _client(request))
     return {"ok": True, "username": payload.username}
 
 

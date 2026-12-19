@@ -37,12 +37,22 @@ def test_natural_language_query(client):
 
 def test_report_progress(client):
     current = client.get("/api/schedule/current").json()
-    assignment = current["assignments"][0]
+    assignment = min(current["assignments"], key=lambda a: (a["order_code"], a["seq"]))
+    # 草稿不能直接报工，先履行审批发布。
+    assert client.post("/api/progress/report", json={
+        "assignment_id": assignment["id"], "good_qty": 1,
+    }).status_code == 409
+    vid = current["version"]["id"]
+    client.post(f"/api/plan/{vid}/submit", json={})
+    client.post(f"/api/plan/{vid}/approve", json={})
+    client.post(f"/api/plan/{vid}/publish", json={})
+    good = min(20, assignment["quantity"] - 1)
     resp = client.post("/api/progress/report", json={
-        "assignment_id": assignment["id"], "good_qty": 20, "scrap_qty": 1, "actual_minutes": 180,
+        "assignment_id": assignment["id"], "good_qty": good,
+        "scrap_qty": 1, "actual_minutes": 180,
     })
-    assert resp.status_code == 200
-    assert resp.json()["assignment"]["good_qty"] == 20
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["assignment"]["good_qty"] == good
     assert resp.json()["assignment"]["actual_minutes"] == 180
 
 

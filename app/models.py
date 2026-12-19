@@ -14,7 +14,19 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Integer, String, Text
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    DateTime,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    text,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .database import Base
@@ -141,12 +153,19 @@ class Order(Base):
     customer: Mapped[str] = mapped_column(String(64), default="")
     note: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    delivered_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
     product: Mapped[Product] = relationship()
 
 
 class ScheduleVersion(Base):
     __tablename__ = "schedule_versions"
+    __table_args__ = (
+        Index("uq_schedule_single_published", text("(1)"), unique=True,
+              sqlite_where=text("status = 'published'"),
+              postgresql_where=text("status = 'published'")),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
@@ -203,15 +222,20 @@ class Assignment(Base):
 
 class ProgressReport(Base):
     __tablename__ = "progress_reports"
+    __table_args__ = (
+        UniqueConstraint("assignment_id", "idempotency_key", name="uq_progress_assignment_idempotency"),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     assignment_id: Mapped[int] = mapped_column(ForeignKey("assignments.id"), index=True)
+    idempotency_key: Mapped[str | None] = mapped_column(String(80), nullable=True)
     production_no: Mapped[str] = mapped_column(String(32), default="")
     good_qty: Mapped[int] = mapped_column(Integer, default=0)
     scrap_qty: Mapped[int] = mapped_column(Integer, default=0)
     actual_minutes: Mapped[int] = mapped_column(Integer, default=0)
     operator_name: Mapped[str] = mapped_column(String(32), default="")
     note: Mapped[str] = mapped_column(Text, default="")
+    request_hash: Mapped[str] = mapped_column(String(64), default="")
     reported_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
 
 
@@ -228,3 +252,33 @@ class EventLog(Base):
     end: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
+
+
+class ProductionDocument(Base):
+    """受控文档/结构变更：原内容、拟议内容、审批与回退都留版本，不直接覆写。"""
+
+    __tablename__ = "production_documents"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    path: Mapped[str] = mapped_column(String(255), index=True)
+    revision: Mapped[int] = mapped_column(Integer, default=1)
+    title: Mapped[str] = mapped_column(String(200), default="")
+    content: Mapped[str] = mapped_column(Text, default="")
+    proposed_content: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(String(24), default="approved")  # approved / proposed / superseded
+    change_note: Mapped[str] = mapped_column(Text, default="")
+    created_by: Mapped[str] = mapped_column(String(64), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
+    reviewed_by: Mapped[str] = mapped_column(String(64), default="")
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class DocumentLink(Base):
+    """文档与业务对象的关联，供 AI 按订单/产品/工艺定位受控资料。"""
+
+    __tablename__ = "document_links"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    document_id: Mapped[int] = mapped_column(ForeignKey("production_documents.id"), index=True)
+    entity_type: Mapped[str] = mapped_column(String(24), index=True)  # order / product / routing / machine
+    entity_code: Mapped[str] = mapped_column(String(64), index=True)

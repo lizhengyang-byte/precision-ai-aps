@@ -4,18 +4,19 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
-from fastapi import APIRouter, Depends, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from .. import excel_io, models, services
+from .. import excel_io, execution, models, ops, security, services
 from ..ai import llm
 from ..ai.insight import due_warnings, risk_radar
 from ..ai.nlu import parse_instruction
 from ..ai.strategy import STRATEGIES
 from ..config import DEFAULT_SOLVE_SECONDS
 from ..database import get_db
+from ..domain import BusinessRuleError
 from ..engine.calendar import ShopCalendar
 from ..feasibility import feasibility_forecast
 
@@ -67,11 +68,16 @@ class ReportIn(BaseModel):
     actual_end: str | None = None
     operator_name: str = ""
     note: str = ""
+    idempotency_key: str | None = Field(default=None, max_length=80)
 
 
 class ChatIn(BaseModel):
     message: str
     execute: bool = True
+
+
+def _client(request: Request) -> str:
+    return request.client.host if request.client else ""
 
 
 @router.get("/meta")
@@ -130,7 +136,8 @@ def master(db: Session = Depends(get_db)):
 
 
 @router.post("/orders")
-def create_order(payload: OrderIn, db: Session = Depends(get_db)):
+def create_order(payload: OrderIn, request: Request, db: Session = Depends(get_db),
+                 user=Depends(security.require_roles("planner", "admin"))):
     product = db.query(models.Product).filter(models.Product.code == payload.product_code).first()
     if not product:
         raise HTTPException(404, "产品不存在")
@@ -142,34 +149,51 @@ def create_order(payload: OrderIn, db: Session = Depends(get_db)):
         release_at=datetime.now(), status="open",
     )
     db.add(order)
+    ops.add_audit(db, user, "order.created", code, {"qty": order.qty, "due_date": order.due_date.isoformat()},
+                  _client(request))
     db.commit()
     return {"code": order.code}
 
 
 @router.patch("/orders/{code}")
-def patch_order(code: str, payload: OrderPatch, db: Session = Depends(get_db)):
+def patch_order(code: str, payload: OrderPatch, request: Request, db: Session = Depends(get_db),
+                user=Depends(security.require_roles("planner", "admin"))):
     order = _order_code(db, code)
     if not order:
         raise HTTPException(404, "订单不存在")
     if payload.qty is not None:
+        if payload.qty <= 0:
+            raise HTTPException(400, "订单数量必须大于 0")
+        completed = max((a.good_qty + a.scrap_qty for v in db.query(models.ScheduleVersion)
+                         .filter(models.ScheduleVersion.status == "published") for a in v.assignments
+                         if a.order_id == order.id), default=0)
+        if payload.qty < completed:
+            raise HTTPException(409, "新数量不能小于已报工数量，请走订单变更审批")
         order.qty = payload.qty
     if payload.due_date is not None:
-        order.due_date = datetime.fromisoformat(payload.due_date)
+        try:
+            order.due_date = datetime.fromisoformat(payload.due_date)
+        except ValueError as exc:
+            raise HTTPException(400, "交期格式无效") from exc
     if payload.priority is not None:
+        if payload.priority not in (1, 2, 3):
+            raise HTTPException(400, "优先级只能是 1/2/3")
         order.priority = payload.priority
     if payload.customer is not None:
         order.customer = payload.customer
+    ops.add_audit(db, user, "order.updated", order.code, payload.model_dump(exclude_none=True), _client(request))
     db.commit()
     return {"code": order.code, "qty": order.qty, "due_date": order.due_date.isoformat(timespec="minutes"),
             "priority": order.priority}
 
 
 @router.post("/schedule/solve")
-def solve(payload: SolveIn, db: Session = Depends(get_db)):
+def solve(payload: SolveIn, request: Request, db: Session = Depends(get_db),
+          user=Depends(security.require_roles("planner", "admin"))):
     if payload.strategy not in ("auto", *STRATEGIES):
         raise HTTPException(400, "未知策略")
     version = services.run_schedule(db, strategy=payload.strategy, time_limit=payload.time_limit,
-                                    note=payload.note, freeze=payload.freeze)
+                                    note=payload.note, freeze=payload.freeze, actor=user, ip=_client(request))
     return version
 
 
@@ -253,7 +277,12 @@ def radar(db: Session = Depends(get_db)):
 
 
 @router.post("/ai/chat")
-def chat(payload: ChatIn, db: Session = Depends(get_db)):
+def chat(payload: ChatIn, request: Request, db: Session = Depends(get_db),
+         user=Depends(security.require_roles("viewer", "operator", "planner", "admin"))):
+    if payload.execute and user.role not in ("planner", "admin"):
+        raise HTTPException(403, "自然语言执行仅限计划员或管理员；请改用数智员工的只读/可执行模式")
+    if len(payload.message) > 4000:
+        raise HTTPException(400, "指令长度不能超过 4000 字")
     orders = db.query(models.Order).all()
     machines = db.query(models.Machine).all()
     workers = db.query(models.Worker).all()
@@ -275,7 +304,7 @@ def chat(payload: ChatIn, db: Session = Depends(get_db)):
     def reschedule(note: str):
         nonlocal executed, version_payload, diff_payload
         before = services.current_version(db)
-        new_version = services.run_schedule(db, strategy="auto", note=note, freeze=True)
+        new_version = services.run_schedule(db, strategy="auto", note=note, freeze=True, actor=user, ip=_client(request))
         executed = True
         version_payload = new_version
         if before:
@@ -298,8 +327,38 @@ def chat(payload: ChatIn, db: Session = Depends(get_db)):
                 "radar": radar}
 
     if not payload.execute:
-        return {"reply": "已解析：" + parsed["explanation"] + "（未执行，如需执行请打开 execute）",
+        return {"reply": "已解析：" + parsed["explanation"] + "（仅解析，未执行）",
                 "parsed": parsed, "executed": False}
+
+    def change_order(target, *, qty=None, priority=None, due_date=None):
+        if target is None:
+            raise HTTPException(404, "订单不存在")
+        if qty is not None and qty <= 0:
+            raise HTTPException(400, "订单数量必须大于 0")
+        if due_date:
+            try:
+                datetime.fromisoformat(due_date)
+            except ValueError as exc:
+                raise HTTPException(400, "交期格式无效") from exc
+        baseline = execution.published_version(db)
+        completed = max((a.good_qty + a.scrap_qty for a in (baseline.assignments if baseline else [])
+                         if a.order_id == target.id), default=0)
+        if qty is not None and qty < completed:
+            raise HTTPException(409, "新数量不能小于已报工数量，请走订单变更审批")
+        try:
+            if qty is not None:
+                target.qty = qty
+            if priority is not None:
+                target.priority = priority
+            if due_date:
+                target.due_date = datetime.fromisoformat(due_date)
+            ops.add_audit(db, user, "order.updated_by_nlp", target.code,
+                          {"qty": qty, "priority": priority, "due_date": due_date}, _client(request))
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
+        return reschedule(f"自然语言订单变更 {target.code}")
 
     if intent == "reschedule":
         reschedule("自然语言指令：滚动重排")
@@ -309,12 +368,8 @@ def chat(payload: ChatIn, db: Session = Depends(get_db)):
         codes = entities.get("order_codes") or []
         target = _order_code(db, codes[0]) if codes else None
         if target:
-            target.priority = 3
-            if entities.get("deadline"):
-                target.due_date = datetime.fromisoformat(entities["deadline"])
-            db.commit()
+            change_order(target, priority=3, due_date=entities.get("deadline"))
             action_detail = f"订单 {target.code} 已设为加急" + (f"，交期 {target.due_date:%m-%d %H:%M}" if entities.get("deadline") else "")
-            reschedule("自然语言指令：加急插单 " + target.code)
         else:
             return {"reply": "没有识别到具体订单号，请补充（例如 PO20261127001）。", "parsed": parsed, "executed": False}
 
@@ -323,12 +378,13 @@ def chat(payload: ChatIn, db: Session = Depends(get_db)):
         minutes = entities.get("duration_minutes") or 240
         if not code:
             return {"reply": "请指明故障设备（如 CNC-M03 或“五轴”）。", "parsed": parsed, "executed": False}
-        now = datetime.now()
-        db.add(models.EventLog(kind="breakdown", payload={"machine_code": code},
-                               message=f"{code} 故障停机 {minutes} 分钟",
-                               start=now, end=now + timedelta(minutes=minutes), active=True))
-        db.commit()
-        action_detail = f"已登记 {code} 停机 {minutes} 分钟"
+        try:
+            event = services.create_event(db, kind="breakdown", payload={"machine_code": code},
+                                         message=f"{code} 故障停机 {minutes} 分钟",
+                                         duration_minutes=minutes, actor=user, ip=_client(request))
+        except BusinessRuleError as exc:
+            raise HTTPException(exc.status_code, str(exc)) from exc
+        action_detail = f"已登记 {event.id} 号事件：{code} 停机 {minutes} 分钟"
         reschedule(f"设备故障 {code} 停机 {minutes} 分钟")
 
     elif intent == "leave":
@@ -336,12 +392,13 @@ def chat(payload: ChatIn, db: Session = Depends(get_db)):
         minutes = entities.get("duration_minutes") or 480
         if not name:
             return {"reply": "请指明请假人员姓名。", "parsed": parsed, "executed": False}
-        now = datetime.now()
-        db.add(models.EventLog(kind="leave", payload={"worker_name": name},
-                               message=f"{name} 请假 {minutes} 分钟",
-                               start=now, end=now + timedelta(minutes=minutes), active=True))
-        db.commit()
-        action_detail = f"已登记 {name} 缺勤 {minutes} 分钟"
+        try:
+            event = services.create_event(db, kind="leave", payload={"worker_name": name},
+                                         message=f"{name} 请假 {minutes} 分钟",
+                                         duration_minutes=minutes, actor=user, ip=_client(request))
+        except BusinessRuleError as exc:
+            raise HTTPException(exc.status_code, str(exc)) from exc
+        action_detail = f"已登记 {event.id} 号事件：{name} 缺勤 {minutes} 分钟"
         reschedule(f"人员缺勤 {name}")
 
     elif intent == "quantity":
@@ -350,10 +407,8 @@ def chat(payload: ChatIn, db: Session = Depends(get_db)):
         qty = entities.get("quantity")
         if not target or not qty:
             return {"reply": "需要同时给出订单号与新的数量。", "parsed": parsed, "executed": False}
-        target.qty = qty
-        db.commit()
+        change_order(target, qty=qty)
         action_detail = f"订单 {target.code} 数量改为 {qty}"
-        reschedule("批量变更 " + target.code)
     else:
         return {"reply": parsed["explanation"], "parsed": parsed, "executed": False}
 
@@ -390,57 +445,79 @@ def excel_export(db: Session = Depends(get_db)):
 
 
 @router.post("/excel/import")
-async def excel_import(file: UploadFile, db: Session = Depends(get_db)):
+async def excel_import(file: UploadFile, request: Request, db: Session = Depends(get_db),
+                       user=Depends(security.require_roles("planner", "admin"))):
     content = await file.read()
-    result = excel_io.import_orders(db, content, file.filename or "")
+    if len(content) > 20 * 1024 * 1024:
+        raise HTTPException(413, "Excel 文件不能超过 20MB")
+    try:
+        result = excel_io.import_orders(db, content, file.filename or "")
+        ops.add_audit(db, user, "excel.imported", file.filename or "",
+                      {"imported": result.get("imported", 0), "errors": result.get("errors", [])}, _client(request))
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
     return result
 
 
 @router.post("/events")
-def create_event(payload: EventIn, db: Session = Depends(get_db)):
-    now = datetime.now()
-    end = now + timedelta(minutes=payload.duration_minutes) if payload.duration_minutes else None
-    event = models.EventLog(kind=payload.kind, payload=payload.payload, message=payload.message,
-                            start=now, end=end, active=True)
-    db.add(event)
-    db.commit()
+def create_event(payload: EventIn, request: Request, db: Session = Depends(get_db),
+                 user=Depends(security.require_roles("operator", "planner", "admin"))):
+    if payload.kind not in ("breakdown", "leave", "maintenance", "insert", "quantity", "outsource"):
+        raise HTTPException(400, "未知事件类型")
+    if payload.duration_minutes is not None and payload.duration_minutes <= 0:
+        raise HTTPException(400, "持续分钟必须大于 0")
+    if payload.auto_reschedule and user.role == "operator":
+        raise HTTPException(403, "操作工可登记异常，但自动重排需计划员执行")
+    try:
+        event = services.create_event(db, kind=payload.kind, payload=payload.payload, message=payload.message,
+                                     duration_minutes=payload.duration_minutes, actor=user, ip=_client(request))
+    except BusinessRuleError as exc:
+        raise HTTPException(exc.status_code, str(exc)) from exc
     result = {"event_id": event.id, "kind": event.kind, "message": event.message}
     if payload.auto_reschedule:
-        result["version"] = services.run_schedule(db, strategy="auto", note=f"事件驱动重排：{payload.message or payload.kind}")
+        result["version"] = services.run_schedule(db, strategy="auto",
+                                                 note=f"事件驱动重排：{payload.message or payload.kind}", actor=user)
     return result
 
 
 @router.post("/progress/report")
-def report(payload: ReportIn, db: Session = Depends(get_db)):
-    assignment = db.query(models.Assignment).filter(models.Assignment.id == payload.assignment_id).first()
-    if not assignment:
-        raise HTTPException(404, "工序任务不存在")
-    assignment.good_qty += payload.good_qty
-    assignment.scrap_qty += payload.scrap_qty
-    if payload.actual_minutes is not None:
-        assignment.actual_minutes = payload.actual_minutes
-    if payload.actual_start:
-        assignment.actual_start = datetime.fromisoformat(payload.actual_start)
-    if payload.actual_end:
-        assignment.actual_end = datetime.fromisoformat(payload.actual_end)
-    assignment.reported_at = datetime.now()
-    if payload.status in ("planned", "doing", "done"):
-        assignment.status = payload.status
-    elif assignment.good_qty >= assignment.quantity and assignment.quantity > 0:
-        assignment.status = "done"
-    elif assignment.good_qty > 0:
-        assignment.status = "doing"
-    db.add(models.ProgressReport(assignment_id=assignment.id, production_no=assignment.production_no,
-                                 good_qty=payload.good_qty, scrap_qty=payload.scrap_qty,
-                                 actual_minutes=payload.actual_minutes or 0,
-                                 operator_name=payload.operator_name or assignment.operator_code,
-                                 note=payload.note))
-    # 报工即采工时：回写订单在制状态
-    if assignment.order_id:
-        order = db.get(models.Order, assignment.order_id)
-        if order:
-            order.wip_status = "待检" if assignment.status == "done" and assignment.process_type != "inspect" else order.wip_status
-    db.commit()
-    version = services.get_version(db, assignment.version_id)
-    return {"assignment": services.serialize_assignment(assignment),
-            "progress": services.progress_summary(db, version)}
+def report(payload: ReportIn, request: Request, db: Session = Depends(get_db),
+           user=Depends(security.require_roles("operator", "planner", "admin"))):
+    try:
+        result = execution.report_progress(db, actor=user, **payload.model_dump())
+    except BusinessRuleError as exc:
+        db.rollback()
+        raise HTTPException(exc.status_code, str(exc)) from exc
+    return result
+
+
+@router.post("/orders/{code}/receive")
+def receive_order(code: str, request: Request, db: Session = Depends(get_db),
+                  user=Depends(security.require_roles("operator", "planner", "admin"))):
+    try:
+        result = execution.transition_order(db, code, "receive", actor=user)
+    except BusinessRuleError as exc:
+        db.rollback()
+        raise HTTPException(exc.status_code, str(exc)) from exc
+    return result
+
+
+@router.post("/orders/{code}/deliver")
+def deliver_order(code: str, request: Request, db: Session = Depends(get_db),
+                  user=Depends(security.require_roles("planner", "admin"))):
+    try:
+        result = execution.transition_order(db, code, "deliver", actor=user)
+    except BusinessRuleError as exc:
+        db.rollback()
+        raise HTTPException(exc.status_code, str(exc)) from exc
+    return result
+
+
+@router.get("/orders/{code}/trace")
+def trace_order(code: str, db: Session = Depends(get_db)):
+    try:
+        return execution.order_trace(db, code)
+    except BusinessRuleError as exc:
+        raise HTTPException(exc.status_code, str(exc)) from exc

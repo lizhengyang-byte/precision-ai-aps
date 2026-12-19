@@ -159,7 +159,8 @@ def import_orders(db: Session, content: bytes, filename: str = "") -> dict:
             )
         )
         imported.append(production_no)
-    db.commit()
+    # 调用方把本批导入与审计放在同一个事务里提交；解析失败时不得留下半批数据。
+    db.flush()
     return {"imported": len(imported), "codes": imported, "errors": errors}
 
 

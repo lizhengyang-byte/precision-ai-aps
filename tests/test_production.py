@@ -33,8 +33,9 @@ def test_login_lock_and_wrong_password():
 
 def test_rbac_operator_cannot_publish(operator_client):
     assert operator_client.get("/api/oee").status_code == 200
-    version_id = operator_client.get("/api/schedule/current").json()["version"]["id"]
-    resp = operator_client.post(f"/api/plan/{version_id}/publish", json={"note": "越权尝试"})
+    version = operator_client.post("/api/schedule/solve", json={"strategy": "balanced", "time_limit": 2})
+    assert version.status_code == 403
+    resp = operator_client.post("/api/plan/1/publish", json={"note": "越权尝试"})
     assert resp.status_code == 403
 
 
@@ -47,10 +48,16 @@ def test_plan_lifecycle_and_rollback(client):
     assert published["status"] in ("published", "ok") or published.get("id") == vid
     # 重复发布应被状态机拒绝
     assert client.post(f"/api/plan/{vid}/publish", json={"note": ""}).status_code == 409
-    # 再排一版后回滚到已发布版本
+    # 新计划发布后，原执行基线才成为可回滚的历史版本。
     newer = client.post("/api/schedule/solve", json={"strategy": "balanced", "time_limit": 2}).json()
+    for action in ("submit", "approve", "publish"):
+        assert client.post(f"/api/plan/{newer['id']}/{action}", json={}).status_code == 200
+    assert client.get("/api/dispatch").json()["version_id"] == newer["id"]
     cloned = client.post(f"/api/plan/{vid}/rollback", json={"note": "回到稳定计划"}).json()
-    assert cloned["id"] != newer["id"] and cloned["status"] == "published"
+    assert cloned["id"] != newer["id"] and cloned["status"] == "ok"
+    assert client.get("/api/dispatch").json()["version_id"] == newer["id"]  # 回滚草稿不改变执行基线
+    for action in ("submit", "approve", "publish"):
+        assert client.post(f"/api/plan/{cloned['id']}/{action}", json={}).status_code == 200
     state = client.get("/api/plan/state").json()
     assert state["version"]["id"] == cloned["id"]
 
@@ -60,8 +67,14 @@ def test_dispatch_oee_capacity(client):
     current = client.get("/api/schedule/current").json()
     assert current["version"]["id"] == version["id"]
     assert current["assignments"]
-    # 默认派工单只查自然日“今天”；计划可能从物料齐套日开始，不能假定一定包含今天。
     day = min(a["start"] for a in current["assignments"])[:10]
+    # 新草稿不能替换既有执行基线。
+    before = client.get("/api/dispatch", params={"day": day}).json()
+    assert before.get("version_id") != version["id"]
+    vid = version["id"]
+    client.post(f"/api/plan/{vid}/submit", json={})
+    client.post(f"/api/plan/{vid}/approve", json={})
+    client.post(f"/api/plan/{vid}/publish", json={})
     dispatch = client.get("/api/dispatch", params={"day": day}).json()
     assert dispatch["date"] == day
     assert dispatch["cards"] and "changeover" in dispatch["cards"][0]

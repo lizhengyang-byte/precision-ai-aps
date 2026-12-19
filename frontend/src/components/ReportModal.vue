@@ -14,7 +14,20 @@ const good = ref(0)
 const scrap = ref(0)
 const minutes = ref<number | null>(null)
 const saving = ref(false)
+const pendingReport = ref<{ assignmentId: number; good: number; scrap: number; minutes?: number; key: string } | null>(null)
 
+function reportKey(assignmentId: number) {
+  if (pendingReport.value?.assignmentId === assignmentId) return pendingReport.value.key
+  const random = globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`
+  return `web-report-${assignmentId}-${random}`
+}
+
+watch(
+  () => props.assignment?.id,
+  () => {
+    pendingReport.value = null
+  },
+)
 watch(
   () => props.assignment,
   (a) => {
@@ -27,7 +40,10 @@ watch(
 )
 
 const total = computed(() => (Number(good.value) || 0) + (Number(scrap.value) || 0))
-const remain = computed(() => Math.max((props.assignment?.quantity || 0) - (props.assignment?.good_qty || 0), 0))
+const remain = computed(() => Math.max(
+  (props.assignment?.quantity || 0) - (props.assignment?.good_qty || 0) - (props.assignment?.scrap_qty || 0),
+  0,
+))
 const overQty = computed(() => total.value > remain.value)
 const progressPct = computed(() => {
   const q = props.assignment?.quantity || 0
@@ -36,12 +52,22 @@ const progressPct = computed(() => {
 })
 
 async function submit() {
-  if (!props.assignment || saving.value) return
+  if (!props.assignment || saving.value || overQty.value || total.value <= 0) return
+  const request = pendingReport.value?.assignmentId === props.assignment.id ? pendingReport.value : {
+    assignmentId: props.assignment.id,
+    good: Number(good.value) || 0,
+    scrap: Number(scrap.value) || 0,
+    minutes: minutes.value ?? undefined,
+    key: reportKey(props.assignment.id),
+  }
+  pendingReport.value = request
   saving.value = true
   try {
-    await data.report(props.assignment.id, Number(good.value) || 0, Number(scrap.value) || 0, {
-      actual_minutes: minutes.value ?? undefined,
+    await data.report(request.assignmentId, request.good, request.scrap, {
+      actual_minutes: request.minutes,
+      idempotency_key: request.key,
     })
+    pendingReport.value = null
     toast('报工已记录', 'success')
     emit('saved')
     emit('close')

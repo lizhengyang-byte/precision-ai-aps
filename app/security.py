@@ -106,10 +106,21 @@ def get_current_user(
     db: Session = Depends(get_db),
 ) -> User:
     if not AUTH_REQUIRED:
-        user = db.query(User).filter(User.role == "admin").first()
-        if user:
+        if creds is not None:
+            # 开发免鉴权也不能让真实令牌绕过角色边界。
+            payload = decode_token(creds.credentials)
+            user = db.query(User).filter(User.username == payload.get("sub"), User.active.is_(True)).first()
+            if not user:
+                raise HTTPException(401, "账号不存在或已停用")
+            request.state.user = user
             return user
-        return User(username="anonymous", role="admin", password_hash="", active=True)
+        user = db.query(User).filter(User.role == "viewer", User.active.is_(True)).first()
+        if user is None:
+            user = User(username="local-readonly", full_name="本地只读开发账号", role="viewer",
+                        password_hash="", active=True)
+            db.add(user)
+            db.commit()
+        return user
     if creds is None:
         raise HTTPException(401, "未登录或令牌缺失")
     payload = decode_token(creds.credentials)
@@ -132,7 +143,7 @@ def require_roles(*roles: str):
 
 
 def auth_guard(user: User = Depends(get_current_user)) -> None:
-    """整组路由的统一准入依赖：AUTH_REQUIRED=0 时自动放行。"""
+    """整组路由的统一准入依赖；免鉴权开发模式由 get_current_user 提供只读身份。"""
     return None
 
 
@@ -162,6 +173,9 @@ def describe(user: User) -> dict:
     }
 
 
-def touch_login(db: Session, user: User) -> None:
+def touch_login(db: Session, user: User, ip: str = "") -> None:
     user.last_login = datetime.now()
+    from .ops import add_audit
+
+    add_audit(db, user, "auth.login", user.username, {"role": user.role}, ip)
     db.commit()

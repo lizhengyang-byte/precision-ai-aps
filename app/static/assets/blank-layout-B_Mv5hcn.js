@@ -1,0 +1,1 @@
+import{_ as a}from"./index.vue_vue_type_script_setup_true_lang-CuAmk50b.js";import{d as e,o,p as n}from"./index-Da8zNXmY.js";const c=e({name:"BlankLayout",__name:"index",setup(s){return(t,r)=>(o(),n(a,{"show-padding":!1}))}});export{c as default};

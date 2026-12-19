@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from . import models
 from .ai.strategy import recommend_strategy
+from .domain import BusinessRuleError
 from .engine.calendar import ShopCalendar
 from .engine.cpsat_solver import solve_cpsat
 from .engine.heuristic import solve_heuristic
@@ -99,23 +100,68 @@ def build_problem(db: Session, now: datetime | None = None, freeze: bool = True,
     for oid in operators:
         operators[oid].blocks.extend(calendar.unattended_gap_blocks())
 
-    # 冻结：上一版本中已开工 / 已完工，以及冻结窗口内即将开工的工序
+    # 冻结：执行基线中已开工 / 已完工，以及冻结窗口内即将开工的工序
     fixed: list[FixedAssignment] = []
     fixed_ends: dict[str, int] = {}
     status_keep: dict[str, dict] = {}
     prev_info: dict[str, dict] = {}
+    execution_baseline = None
+    schedulable_order_ids = {
+        row.id for row in db.query(models.Order.id)
+        .filter(models.Order.status.in_(["open", "scheduled"])).all()
+    }
     if version is not None:
+        from .execution import published_version
+
+        execution_baseline = version if version.status == "published" else published_version(db)
         for a in version.assignments:
             start_wm = calendar.to_wm(a.start)
             dur = max(1, int((a.end - a.start).total_seconds() // 60))
             prev_info[a.task_key] = {"start": start_wm, "machine_id": a.machine_id, "operator_id": a.operator_id}
+        # 无论正在基于哪份草稿试算，已发生报工只能来自唯一已发布执行基线。
+        for a in (execution_baseline.assignments if execution_baseline else []):
+            if a.order_id not in schedulable_order_ids:
+                continue
+            # 已交付订单不再回放进计划；非终检完工的待检订单仍需保留质量闭环。
+            if a.status in ("doing", "done") or a.good_qty or a.scrap_qty or a.actual_minutes:
+                status_keep[a.task_key] = {
+                    "status": a.status,
+                    "good_qty": a.good_qty,
+                    "scrap_qty": a.scrap_qty,
+                    "actual_start": a.actual_start,
+                    "actual_end": a.actual_end,
+                    "actual_minutes": a.actual_minutes,
+                }
+        for a in (execution_baseline.assignments if execution_baseline else []):
+            if a.order_id not in schedulable_order_ids:
+                continue
+            start_wm = calendar.to_wm(a.start)
+            dur = max(1, int((a.end - a.start).total_seconds() // 60))
             if freeze and (a.status in ("doing", "done") or a.start <= now + timedelta(minutes=horizon_minutes)):
+                if a.status == "done":
+                    # 完工工序只交棒给后道，不能把历史计划整段重新映射到当前产能。
+                    fixed.append(FixedAssignment(key=a.task_key, machine_id=a.machine_id,
+                                                operator_id=a.operator_id, start=0, duration=0))
+                    fixed_ends[a.task_key] = 0
+                    continue
+                actual_start = a.actual_start or a.start
+                start_wm = calendar.to_wm(actual_start)
+                if a.status == "doing":
+                    # 实际在制工作只能按剩余量预留，不能把过期计划整段搬到当前。
+                    # 尚无剩余量采集字段时明确采用一个生产班次的保守值，后续由终端剩余工时替代。
+                    remaining_minutes = 480
+                    if a.end > now:
+                        planned_remaining = calendar.to_wm(a.end)
+                        remaining_minutes = min(remaining_minutes, max(1, planned_remaining))
+                    finish_wm = start_wm + remaining_minutes
+                    dur = max(1 if actual_start < now else 0, finish_wm - start_wm)
+                else:
+                    dur = max(0, min(dur, calendar.total_minutes - start_wm))
                 fixed.append(
                     FixedAssignment(key=a.task_key, machine_id=a.machine_id,
                                     operator_id=a.operator_id, start=start_wm, duration=dur)
                 )
                 fixed_ends[a.task_key] = start_wm + dur
-                status_keep[a.task_key] = {"status": a.status, "good_qty": a.good_qty, "scrap_qty": a.scrap_qty}
 
     tasks: list[Task] = []
     warnings: list[str] = []
@@ -201,9 +247,52 @@ def build_problem(db: Session, now: datetime | None = None, freeze: bool = True,
     return problem, calendar
 
 
+def create_event(db: Session, *, kind: str, payload: dict, message: str,
+                  duration_minutes: int | None, actor, ip: str = "") -> models.EventLog:
+    """事件登记与审计同一事务；自动重排作为后续独立草稿事务。"""
+    from .ops import add_audit
+
+    if kind not in ("breakdown", "leave", "maintenance", "insert", "quantity", "outsource"):
+        raise BusinessRuleError("未知事件类型", 400)
+    if duration_minutes is not None and duration_minutes <= 0:
+        raise BusinessRuleError("持续分钟必须大于 0", 400)
+    if kind in ("breakdown", "maintenance"):
+        machine_code = str(payload.get("machine_code") or "").strip()
+        machine = db.query(models.Machine).filter(models.Machine.code == machine_code).first()
+        if machine is None:
+            raise BusinessRuleError("事件涉及的设备编号不存在", 400)
+        payload = {**payload, "machine_code": machine_code}
+    if kind == "leave":
+        worker_name = str(payload.get("worker_name") or "").strip()
+        if not db.query(models.Worker).filter(models.Worker.name == worker_name, models.Worker.active.is_(True)).first():
+            raise BusinessRuleError("事件涉及的人员不存在或已停用", 400)
+        payload = {**payload, "worker_name": worker_name}
+    now = datetime.now()
+    event = models.EventLog(kind=kind, payload=payload, message=message, start=now,
+                            end=now + timedelta(minutes=duration_minutes) if duration_minutes else None,
+                            active=True)
+    try:
+        db.add(event)
+        db.flush()
+        add_audit(db, actor, "event.created", f"event#{event.id}",
+                  {"kind": kind, "message": message, "payload": payload}, ip)
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    return event
+
+
 def run_schedule(db: Session, strategy: str = "auto", time_limit: float = 20.0,
-                 note: str = "", freeze: bool = True, parent_id: int | None = None) -> dict:
+                 note: str = "", freeze: bool = True, parent_id: int | None = None,
+                 actor=None, ip: str = "") -> dict:
     latest = current_version(db)
+    planning_base = None
+    if freeze:
+        from .execution import published_version
+
+        # 试算以唯一发布基线为现场实绩来源；无发布基线时仅试算，仍不直接下发。
+        planning_base = published_version(db) or latest
     advice = None
     if strategy == "auto":
         preview_problem, _ = build_problem(db, freeze=False)
@@ -213,27 +302,36 @@ def run_schedule(db: Session, strategy: str = "auto", time_limit: float = 20.0,
     else:
         weights = None
 
-    problem, calendar = build_problem(db, freeze=freeze, version=latest if freeze else None,
+    problem, calendar = build_problem(db, freeze=freeze, version=planning_base,
                                       freeze_horizon_minutes=FREEZE_HORIZON_MINUTES if freeze else 0)
     if strategy == "changeover":
         result = solve_heuristic(problem, group_families=True)
     else:
         result = solve_cpsat(problem, weights=weights, time_limit=time_limit)
-        if not result or not result["assignments"]:
+        if not result:
+            result = solve_heuristic(problem)
+            result["status"] = "NO_SOLVER→HEURISTIC"
+        elif result["status"] not in ("OPTIMAL", "FEASIBLE") or not result["assignments"]:
+            # 没有可行 incumbent 才整体降级；不可行与超时都必须保留在求解轨迹中。
             fallback = solve_heuristic(problem)
-            fallback["status"] = f'{result["status"] if result else "NO_SOLVER"}→HEURISTIC'
+            fallback["status"] = f'{result["status"]}→HEURISTIC'
+            fallback["cp_sat_status"] = result["status"]
             result = fallback
+        elif result["unscheduled"]:
+            # 已有可行解时优先保留 CP-SAT 资源/目标决策，不能把完整解换成另一套启发式结果。
+            result["warnings"] = ["CP-SAT 返回部分计划；未排工序保留在 unscheduled，版本不可发布"]
 
     version = models.ScheduleVersion(
         strategy=strategy,
         solver=result["solver"],
-        status=result["status"],
+        status="ok",
         time_limit=time_limit,
         solve_seconds=result.get("solve_seconds", 0),
         horizon_start=calendar.start,
         note=note,
         parent_id=parent_id if parent_id is not None else (latest.id if latest else None),
         objective=result.get("objective", {}),
+        metrics={"solver_status": result["status"], "solver_fallback": "HEURISTIC" in result["status"]},
     )
     db.add(version)
     db.flush()
@@ -243,13 +341,18 @@ def run_schedule(db: Session, strategy: str = "auto", time_limit: float = 20.0,
     operator_map = {o.id: o for o in problem.operators.values()}
     keep = getattr(problem, "status_keep", {})
 
+    original_times = {a.task_key: (a.start, a.end) for a in planning_base.assignments} if planning_base else {}
     for key, a in result["assignments"].items():
         task = task_map.get(key)
         if task is None:
             continue
-        start_dt = calendar.to_datetime(a["start"])
-        end_dt = calendar.to_datetime(a["end"])
         extra = keep.get(key, {})
+        if key in original_times and (a.get("frozen") or extra.get("status") in ("doing", "done")):
+            # 已冻结/已发生的执行记录保留原自然时间；生产坐标只用于未来资源约束。
+            start_dt, end_dt = original_times[key]
+        else:
+            start_dt = calendar.to_datetime(a["start"])
+            end_dt = calendar.to_datetime(a["end"])
         db.add(
             models.Assignment(
                 version_id=version.id,
@@ -301,7 +404,13 @@ def run_schedule(db: Session, strategy: str = "auto", time_limit: float = 20.0,
         "freeze_horizon_minutes": FREEZE_HORIZON_MINUTES if freeze else 0,
         "semi_freeze_days": SEMI_FREEZE_DAYS if freeze else 0,
     }
-    version.status = "ok"
+    version.status = "incomplete" if result.get("unscheduled") else "ok"
+    if actor is not None:
+        from .ops import add_audit
+
+        add_audit(db, actor, "schedule.draft_created", f"version#{version.id}",
+                  {"strategy": strategy, "status": version.status,
+                   "unscheduled": len(result.get("unscheduled", []))}, ip)
     db.commit()
     db.refresh(version)
     return serialize_version(version)
@@ -327,6 +436,13 @@ def get_version(db: Session, version_id: int) -> models.ScheduleVersion | None:
         .filter(models.ScheduleVersion.id == version_id)
         .first()
     )
+
+
+def execution_version(db: Session) -> models.ScheduleVersion | None:
+    """现场唯一执行基线；草稿和待审批版本绝不用于派工/报工。"""
+    from .execution import published_version
+
+    return published_version(db)
 
 
 def serialize_assignment(a: models.Assignment) -> dict:

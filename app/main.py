@@ -14,13 +14,13 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import models, security, services
+from . import database, models, security, services
 from .agent import automation
 from .api import agent as agent_api
 from .api import pro
 from .api.routes import router
 from .config import APP_NAME, APP_VERSION
-from .database import SessionLocal, engine, init_db
+from .database import init_db
 from .engine.cpsat_solver import cpsat_available
 from .seed import seed_if_empty
 
@@ -38,7 +38,7 @@ _METRICS = {"requests": 0, "errors": 0, "latency_ms": 0.0}
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     init_db()
-    db = SessionLocal()
+    db = database.SessionLocal()
     try:
         security.bootstrap_admin(db)
         created = seed_if_empty(db)
@@ -98,12 +98,14 @@ def healthz():
 def readyz():
     from sqlalchemy import text
 
+    from . import database
+
     try:
-        with engine.connect() as conn:
+        with database.engine.connect() as conn:
             conn.execute(text("SELECT 1"))
     except Exception as exc:  # noqa: BLE001
         return JSONResponse({"status": "not-ready", "reason": str(exc)}, status_code=503)
-    return {"status": "ready", "database": engine.url.get_backend_name()}
+    return {"status": "ready", "database": database.engine.url.get_backend_name()}
 
 
 @app.get("/metrics", response_class=PlainTextResponse)
