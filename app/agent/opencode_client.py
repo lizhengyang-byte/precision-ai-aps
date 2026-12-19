@@ -4,7 +4,7 @@
 
 1. **服务端事件流（默认，token 级流式）**：拉起 `opencode serve`，用 HTTP API 发提示词、
    订阅 `/event` SSE，`message.part.delta` 就是 token 级增量。见 `opencode_http.py`。
-2. **CLI 子进程（回退，片段级流式）**：`opencode run --auto --format json [--session <id>] <message>`，
+2. **CLI 子进程（回退，片段级流式）**：`opencode run --pure --format json [--session <id>] <message>`，
    解析 NDJSON 事件流。opencode 的 json 模式只在文本片段**结束**时发事件，所以正文按片段到达。
 
 `chat_stream` 优先用服务端，不可用时自动回退 CLI；`chat` 只是一次性消费它。
@@ -38,7 +38,7 @@ def available() -> bool:
     return shutil.which(command()) is not None
 
 
-def run_env(readonly: bool = False) -> dict:
+def run_env(readonly: bool = True, actor: str = "") -> dict:
     """把配置页/CLI 里的 LLM 连接参数以环境变量注入 opencode。
 
     readonly=True 时注入 APS_AGENT_READONLY=1，MCP 桥接据此只暴露只读工具。
@@ -52,6 +52,7 @@ def run_env(readonly: bool = False) -> dict:
     env["APS_LLM_BASE_URL"] = llm["base_url"]
     env["APS_LLM_MODEL"] = llm["model"]
     env["APS_AGENT_READONLY"] = "1" if readonly else "0"
+    env["APS_AGENT_ACTOR"] = actor
     home = os.getenv("APS_OPENCODE_DATA_HOME", "").strip()
     if home:
         env["XDG_DATA_HOME"] = os.path.join(home, "data")
@@ -89,11 +90,11 @@ def _tool_event(part: dict) -> dict:
 
 
 def _cli_stream(message: str, session_id: str | None = None, model: str | None = None,
-                timeout: int = 300, readonly: bool = False) -> Iterator[dict]:
+                timeout: int = 300, readonly: bool = True, actor: str = "") -> Iterator[dict]:
     """CLI 子进程：边读 NDJSON 边 yield 事件（片段级流式）。"""
     opencode_gen.write_project_files()  # 确保 opencode.json 与当前模型/配置一致
 
-    args = [command(), "run", "--auto", "--format", "json"]
+    args = [command(), "run", "--format", "json", "--pure"]
     if model:
         args += ["--model", model]
     if session_id:
@@ -103,7 +104,7 @@ def _cli_stream(message: str, session_id: str | None = None, model: str | None =
     try:
         # stdin 必须接 DEVNULL：opencode 在非 TTY 下会把 stdin 内容追加到消息里，不关会一直等输入
         proc = subprocess.Popen(
-            args, cwd=str(ROOT), env=run_env(readonly=readonly), stdin=subprocess.DEVNULL,
+            args, cwd=str(ROOT), env=run_env(readonly=readonly, actor=actor), stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             text=True, encoding="utf-8", errors="replace", bufsize=1,
         )
@@ -223,12 +224,18 @@ def _cli_stream(message: str, session_id: str | None = None, model: str | None =
 
 
 def chat_stream(message: str, session_id: str | None = None, model: str | None = None,
-                timeout: int = 300, readonly: bool = False) -> Iterator[dict]:
+                timeout: int = 300, readonly: bool = True, actor: str = "") -> Iterator[dict]:
     """驱动 opencode 回答一条消息，逐事件 yield（事件协议见 events.py）。
 
     readonly=True 时只给 opencode 只读工具（经 APS_AGENT_READONLY 注入 MCP 桥接）。
     优先走服务端事件流（token 级增量）；拉不起服务端时回退到 CLI 子进程（片段级）。
     """
+    if not actor.strip() and os.getenv("APS_CLI_USERNAME", "").strip():
+        actor = os.getenv("APS_CLI_USERNAME", "").strip()
+    if not actor.strip():
+        yield {"type": "error", "engine": "opencode", "session_id": session_id,
+               "message": "opencode 需要已认证的 APS 操作人，拒绝匿名调用"}
+        return
     if not available():
         yield {"type": "error", "engine": "opencode", "session_id": session_id,
                "message": "未找到 opencode，请先安装（npm i -g opencode-ai）或在配置页指定可执行文件。"}
@@ -237,16 +244,17 @@ def chat_stream(message: str, session_id: str | None = None, model: str | None =
     from . import opencode_http
 
     try:
-        base, restarted = opencode_http.ensure_server(readonly=readonly)
+        base, restarted = opencode_http.ensure_server(readonly=readonly, actor=actor)
     except Exception as exc:  # noqa: BLE001
         log.warning("opencode 服务端不可用，回退 CLI：%s", exc)
         yield {"type": "status", "phase": "fallback",
                "message": f"opencode 服务端不可用（{exc}），改用 CLI 片段级流式"}
-        yield from _cli_stream(message, session_id=session_id, model=model, timeout=timeout, readonly=readonly)
+        yield from _cli_stream(message, session_id=session_id, model=model, timeout=timeout, readonly=readonly,
+                               actor=actor)
         return
 
     if restarted and session_id:
-        # 权限模式变了会重启服务端，旧会话随之丢失：本次按新会话处理
+        # 兼容显式重建服务端的旧会话；身份×模式已分进程，普通切换不会触发此分支。
         yield {"type": "status", "phase": "session-reset",
                "message": "权限模式已切换，扩展引擎会话已重开"}
         session_id = None
@@ -255,12 +263,13 @@ def chat_stream(message: str, session_id: str | None = None, model: str | None =
 
 
 def chat(message: str, session_id: str | None = None, model: str | None = None,
-         timeout: int = 300) -> dict:
+         timeout: int = 300, actor: str = "", readonly: bool = True) -> dict:
     """驱动 opencode 回答一条消息；返回 {reply, session_id, ok}（一次性接口）。"""
     reply = ""
     sid = session_id
     error = ""
-    for event in chat_stream(message, session_id=session_id, model=model, timeout=timeout):
+    for event in chat_stream(message, session_id=session_id, model=model, timeout=timeout,
+                             actor=actor, readonly=readonly):
         kind = event["type"]
         if kind == "delta":
             reply += event["text"]

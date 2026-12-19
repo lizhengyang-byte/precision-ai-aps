@@ -14,7 +14,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
 from .. import ops, security
-from ..agent import automation, history, opencode_client, opencode_gen
+from ..agent import automation, documents, history, opencode_client, opencode_gen
 from ..agent.events import sse
 from ..agent.loop import run_agent
 from ..agent.skills import create_skill, delete_skill, import_skill, list_skills, update_skill
@@ -31,6 +31,7 @@ from ..ai.config_store import (
     source_by_id,
 )
 from ..database import SessionLocal, get_db
+from ..domain import BusinessRuleError
 from ..models_ext import AgentAutomation, AgentAutomationRun
 
 router = APIRouter(prefix="/api/ai", tags=["ai"])
@@ -112,6 +113,47 @@ def list_tools(user: "object" = Depends(security.get_current_user)) -> list[dict
     ]
 
 
+# ---------------------------------------------------------------- 受控文档
+
+@router.get("/documents")
+def document_list(user: "object" = Depends(security.get_current_user),
+                  db: Session = Depends(get_db)) -> list[dict]:
+    return documents.list_documents(db)
+
+
+@router.get("/documents/search")
+def document_search(query: str, limit: int = 8,
+                    user: "object" = Depends(security.get_current_user),
+                    db: Session = Depends(get_db)) -> dict:
+    try:
+        return documents.search_documents(db, query, limit)
+    except BusinessRuleError as exc:
+        raise HTTPException(exc.status_code, str(exc)) from exc
+
+
+@router.get("/documents/content")
+def document_content(path: str, offset: int = 1, limit: int = 160,
+                     user: "object" = Depends(security.get_current_user),
+                     db: Session = Depends(get_db)) -> dict:
+    try:
+        return documents.read_document(db, path, offset, limit)
+    except BusinessRuleError as exc:
+        raise HTTPException(exc.status_code, str(exc)) from exc
+
+
+@router.post("/documents/{proposal_id}/review")
+def document_review(proposal_id: int, payload: dict, request: Request,
+                    user: "object" = Depends(security.require_roles("admin")),
+                    db: Session = Depends(get_db)) -> dict:
+    try:
+        result = documents.review_change(db, proposal_id, bool((payload or {}).get("approve")),
+                                         getattr(user, "username", ""), actor=user)
+    except BusinessRuleError as exc:
+        db.rollback()
+        raise HTTPException(exc.status_code, str(exc)) from exc
+    return result
+
+
 # ---------------------------------------------------------------- 技能库
 
 @router.get("/skills")
@@ -137,11 +179,10 @@ def skill_create(payload: dict, request: Request,
         source=str(payload.get("source") or "created"),
         created_by=getattr(user, "username", ""),
         enabled=bool(payload.get("enabled", True)),
+        actor=user, audit_action="ai.skill.create", audit_ip=request.client.host if request.client else "",
     )
     if err:
         raise HTTPException(400, err)
-    ops.audit(db, user, "ai.skill.create", str(skill.id), {"name": skill.name, "category": skill.category},
-              request.client.host if request.client else "")
     return {"skill": serialize_skill(skill)}
 
 
@@ -159,11 +200,10 @@ def skill_import(payload: dict, request: Request,
         raw = payload["definition"]
     if raw is None:
         raw = {k: v for k, v in payload.items() if k in ("name", "title", "description", "instructions", "category")}
-    skill, err = import_skill(db, raw, created_by=getattr(user, "username", ""))
+    skill, err = import_skill(db, raw, created_by=getattr(user, "username", ""), actor=user,
+                             audit_ip=request.client.host if request.client else "")
     if err:
         raise HTTPException(400, err)
-    ops.audit(db, user, "ai.skill.import", str(skill.id), {"name": skill.name, "category": skill.category},
-              request.client.host if request.client else "")
     return {"skill": serialize_skill(skill)}
 
 
@@ -173,16 +213,12 @@ def skill_update(skill_id: int, payload: dict, request: Request,
                  db: Session = Depends(get_db)) -> dict:
     """更新技能字段（name/title/description/instructions/category/enabled）。"""
     payload = payload or {}
-    fields = {k: payload[k] for k in ("name", "title", "description", "instructions", "category") if k in payload}
-    skill, err = update_skill(db, skill_id, **fields)
+    fields = {k: payload[k] for k in ("name", "title", "description", "instructions", "category", "enabled")
+              if k in payload}
+    skill, err = update_skill(db, skill_id, actor=user, audit_ip=request.client.host if request.client else "",
+                              **fields)
     if err:
         raise HTTPException(400, err)
-    if "enabled" in payload:
-        skill.enabled = bool(payload["enabled"])
-        db.commit()
-        db.refresh(skill)
-    ops.audit(db, user, "ai.skill.update", str(skill.id), {"name": skill.name},
-              request.client.host if request.client else "")
     return {"skill": serialize_skill(skill)}
 
 
@@ -190,10 +226,9 @@ def skill_update(skill_id: int, payload: dict, request: Request,
 def skill_delete(skill_id: int, request: Request,
                  user: "object" = Depends(security.require_roles("planner", "admin")),
                  db: Session = Depends(get_db)) -> dict:
-    if not delete_skill(db, skill_id):
+    if not delete_skill(db, skill_id, actor=user, audit_action="ai.skill.delete",
+                        audit_ip=request.client.host if request.client else ""):
         raise HTTPException(404, "技能不存在")
-    ops.audit(db, user, "ai.skill.delete", str(skill_id), {},
-              request.client.host if request.client else "")
     return {"ok": True}
 
 
@@ -205,7 +240,8 @@ def run(payload: dict, request: Request,
     if not message:
         raise HTTPException(400, "message 不能为空")
     history_messages = (payload or {}).get("history") or []
-    result = run_agent(db, message, history_messages)
+    result = run_agent(db, message, history_messages, allow_write=str(payload.get("mode") or "read") == "write",
+                       user=user)
     if result["ok"] and result.get("tool_calls"):
         ops.audit(db, user, "ai.agent.run", "agent", {"message": message, "tool_calls": result["tool_calls"]},
                   request.client.host if request.client else "")
@@ -221,7 +257,8 @@ def agent_chat(payload: dict, request: Request,
     if not message:
         raise HTTPException(400, "message 不能为空")
     session_id = (payload or {}).get("session_id")
-    result = opencode_client.chat(message, session_id=session_id)
+    result = opencode_client.chat(message, session_id=session_id, actor=getattr(user, "username", ""),
+                                  readonly=str(payload.get("mode") or "read").lower() != "write")
     if result.get("ok"):
         ops.audit(db, user, "ai.agent.opencode", "opencode", {"message": message},
                   request.client.host if request.client else "")
@@ -388,7 +425,7 @@ def agent_chat_stream(payload: dict, request: Request,
     """数智员工流式对话（SSE）：正文增量、工具调用进度、结束事件逐条推送，并落会话历史。
 
     请求体：{message, chat_id?, session_id?, history?, engine?, mode?}，engine 取 auto / local / opencode；
-    mode 取 read（只读）/ write（可执行），缺省 write。
+    mode 取 read（只读）/ write（可执行），缺省 read；写工具受账号 RBAC 和业务规则双重约束。
     传 chat_id 续接历史会话（上下文与外部引擎会话号都从历史里取），不传则新建会话。
     响应：``text/event-stream``，每条事件一行 ``data: {json}``（事件协议见 app/agent/events.py）。
     """
@@ -399,7 +436,7 @@ def agent_chat_stream(payload: dict, request: Request,
     session_id = (payload or {}).get("session_id")
     explicit_history = (payload or {}).get("history") or []
     engine = (payload or {}).get("engine") or "auto"
-    readonly = str((payload or {}).get("mode") or "write").lower() == "read"
+    readonly = str((payload or {}).get("mode") or "read").lower() != "write"
     # 依赖注入的会话在响应返回后即关闭，这里只取标量，生成器里用自己的会话
     username = getattr(user, "username", "system")
     actor = SimpleNamespace(username=username, role=getattr(user, "role", ""))
@@ -424,7 +461,7 @@ def agent_chat_stream(payload: dict, request: Request,
             history.append_message(db, chat, "user", message)
 
             for event in stream_agent(db, message, history=context, session_id=sid, engine=engine,
-                                      readonly=readonly):
+                                      readonly=readonly, actor=username, user=actor):
                 kind = event["type"]
                 if kind == "delta":
                     acc["content"] += event["text"]

@@ -80,7 +80,8 @@ def _apply(row: AgentSkill, *, name: str, title: str, description: str, instruct
 
 def create_skill(db: Session, *, name: str, title: str = "", description: str = "",
                  instructions: str = "", category: str = "通用", source: str = "created",
-                 created_by: str = "", enabled: bool = True) -> tuple[AgentSkill | None, str | None]:
+                 created_by: str = "", enabled: bool = True, actor=None, audit_action: str = "",
+                 audit_ip: str = "") -> tuple[AgentSkill | None, str | None]:
     """新建技能；同名（slug 相同）时覆盖更新（幂等，方便数智员工反复沉淀）。"""
     err = _validate(name, title, description, instructions, category)
     if err:
@@ -97,12 +98,17 @@ def create_skill(db: Session, *, name: str, title: str = "", description: str = 
         _apply(row, name=slug, title=title, description=description,
                instructions=instructions, category=category)
         db.add(row)
+    if actor is not None:
+        from .. import ops
+
+        db.flush()
+        ops.add_audit(db, actor, audit_action or "agent.tool.create_skill", "create_skill", {"name": slug}, audit_ip)
     db.commit()
     db.refresh(row)
     return row, None
 
 
-def update_skill(db: Session, ident, **fields) -> tuple[AgentSkill | None, str | None]:
+def update_skill(db: Session, ident, actor=None, audit_ip: str = "", **fields) -> tuple[AgentSkill | None, str | None]:
     row = get_skill(db, ident)
     if row is None:
         return None, "技能不存在"
@@ -122,17 +128,29 @@ def update_skill(db: Session, ident, **fields) -> tuple[AgentSkill | None, str |
     clash = db.query(AgentSkill).filter(AgentSkill.name == new_slug, AgentSkill.id != row.id).first()
     if clash:
         return None, f"技能标识 {new_slug} 已被占用"
+    if "enabled" in fields:
+        row.enabled = bool(fields["enabled"])
+        fields.pop("enabled")
     _apply(row, **merged)
+    if actor is not None:
+        from .. import ops
+
+        ops.add_audit(db, actor, "ai.skill.update", str(row.id), {"name": row.name}, audit_ip)
     db.commit()
     db.refresh(row)
     return row, None
 
 
-def delete_skill(db: Session, ident) -> bool:
+def delete_skill(db: Session, ident, actor=None, audit_action: str = "", audit_ip: str = "") -> bool:
     row = get_skill(db, ident)
     if row is None:
         return False
+    name = row.name
     db.delete(row)
+    if actor is not None:
+        from .. import ops
+
+        ops.add_audit(db, actor, audit_action or "agent.tool.delete_skill", "delete_skill", {"name": name}, audit_ip)
     db.commit()
     return True
 
@@ -214,7 +232,8 @@ def _parse_import_text(text: str) -> dict:
     return {"title": first, "instructions": text}
 
 
-def import_skill(db: Session, payload, created_by: str = "") -> tuple[AgentSkill | None, str | None]:
+def import_skill(db: Session, payload, created_by: str = "", actor=None,
+                 audit_ip: str = "") -> tuple[AgentSkill | None, str | None]:
     """导入技能：payload 可以是 dict（结构化）或 str（JSON / Markdown / 纯文本）。"""
     data = payload
     if isinstance(payload, str):
@@ -234,4 +253,5 @@ def import_skill(db: Session, payload, created_by: str = "") -> tuple[AgentSkill
         return None, "技能缺少 name（标识），且无法从标题生成"
     return create_skill(db, name=name, title=title, description=description,
                         instructions=instructions, category=category,
-                        source="imported", created_by=created_by)
+                        source="imported", created_by=created_by, actor=actor,
+                        audit_action="ai.skill.import", audit_ip=audit_ip)

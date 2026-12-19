@@ -185,7 +185,8 @@ def test_readonly_hides_and_blocks_write_tools(monkeypatch):
 
     read_only = {s["function"]["name"] for s in tool_schemas(allow_write=False)}
     assert read_only and not (read_only & WRITE_TOOLS)
-    assert WRITE_TOOLS == {"solve_schedule", "report_progress", "register_event", "create_skill", "delete_skill"}
+    assert WRITE_TOOLS == {"solve_schedule", "report_progress", "register_event", "create_skill", "delete_skill",
+                           "propose_document_change", "receive_order", "deliver_order"}
     assert {s["function"]["name"] for s in tool_schemas()} >= WRITE_TOOLS
 
     db = SessionLocal()
@@ -240,7 +241,8 @@ def test_stream_endpoint_passes_mode(client, monkeypatch):
     """流式端点把 mode 透传为 readonly，并在事件里回显。"""
     captured: list[bool] = []
 
-    def fake_stream(db, message, history=None, session_id=None, engine="auto", readonly=False):
+    def fake_stream(db, message, history=None, session_id=None, engine="auto", readonly=False,
+                    actor="", user=None):
         captured.append(readonly)
         yield {"type": "start", "engine": "local", "model": "m"}
         yield {"type": "delta", "text": "好"}
@@ -252,8 +254,8 @@ def test_stream_endpoint_passes_mode(client, monkeypatch):
         evts = _sse_events(r)
     with client.stream("POST", "/api/ai/agent/chat/stream", json={"message": "看预警"}) as r:
         evts2 = _sse_events(r)
-    assert captured == [True, False]
-    assert evts[0]["mode"] == "read" and evts2[0]["mode"] == "write"
+    assert captured == [True, True]
+    assert evts[0]["mode"] == "read" and evts2[0]["mode"] == "read"
 
 
 def test_mcp_readonly_lists_only_read_tools(monkeypatch):
@@ -267,6 +269,61 @@ def test_mcp_readonly_lists_only_read_tools(monkeypatch):
     names_all = {t.name for t in asyncio.run(mcp_server._list_tools(None, None)).tools}
     assert "solve_schedule" in names_all
     assert mcp_server.readonly() is False
+
+
+def test_mcp_requires_valid_actor_for_read_and_write(monkeypatch):
+    pytest.importorskip("mcp")
+    from mcp.types import CallToolRequestParams
+
+    from app.agent import mcp_server
+
+    monkeypatch.setenv("APS_AGENT_READONLY", "0")
+    monkeypatch.delenv("APS_AGENT_ACTOR", raising=False)
+    response = asyncio.run(mcp_server._call_tool(None, CallToolRequestParams(name="get_kpi", arguments={})))
+    assert response.is_error is True and "未认证" in response.content[0].text
+    monkeypatch.setenv("APS_AGENT_ACTOR", "missing-user")
+    response = asyncio.run(mcp_server._call_tool(None, CallToolRequestParams(name="get_kpi", arguments={})))
+    assert response.is_error is True and "未认证" in response.content[0].text
+
+
+def test_agent_tool_role_matrix_and_atomic_audit(client):
+    from app import database, models
+    from app.models_ext import AuditLog, User
+    from app.security import hash_password
+
+    db = database.SessionLocal()
+    try:
+        db.add_all([
+            User(username="matrix-viewer", role="viewer", password_hash=hash_password("local-test"), active=True),
+            User(username="matrix-operator", role="operator", password_hash=hash_password("local-test"), active=True),
+            User(username="matrix-planner", role="planner", password_hash=hash_password("local-test"), active=True),
+        ])
+        db.commit()
+        for username in ("matrix-viewer", "matrix-operator", "matrix-planner"):
+            user = db.query(User).filter(User.username == username).one()
+            result = execute_tool("solve_schedule", db, {"strategy": "balanced", "time_limit": 1}, user=user)
+            if username == "matrix-planner":
+                assert "id" in result
+                assert db.query(AuditLog).filter(AuditLog.action == "schedule.draft_created",
+                                                 AuditLog.actor == username).count() == 1
+            else:
+                assert "无权" in result["error"]
+        assert db.query(models.ScheduleVersion).count() == 1
+        operator = db.query(User).filter(User.username == "matrix-operator").one()
+        denied = execute_tool("register_event", db, {"kind": "breakdown", "machine_code": "invalid",
+                                                    "auto_reschedule": False}, user=operator)
+        assert "不存在" in denied["error"]
+        assert db.query(models.EventLog).count() == 0
+        assert db.query(AuditLog).filter(AuditLog.action == "event.created").count() == 0
+        auto = execute_tool("register_event", db, {"kind": "maintenance", "machine_code": "YM-SC-CNC02"}, user=operator)
+        assert "自动重排需计划员" in auto["error"]
+        assert db.query(models.EventLog).count() == 0
+        registered = execute_tool("register_event", db, {"kind": "maintenance", "machine_code": "YM-SC-CNC02",
+                                                        "auto_reschedule": False}, user=operator)
+        assert registered["event_id"] and "version" not in registered
+    finally:
+        db.rollback()
+        db.close()
 
 
 def test_automation_next_run():
@@ -511,7 +568,7 @@ def test_opencode_stream_events(monkeypatch):
     ]
     _fake_opencode(monkeypatch, lines)
 
-    evts = list(opencode_client.chat_stream("现在最该担心哪张订单？"))
+    evts = list(opencode_client.chat_stream("现在最该担心哪张订单？", actor="admin"))
     kinds = [e["type"] for e in evts]
     assert kinds == ["status", "status", "tool", "delta", "delta", "done"]  # 第一条 status 是降级提示
 
@@ -531,7 +588,7 @@ def test_opencode_chat_consumes_stream(monkeypatch):
     """一次性接口复用流式实现，并沿用 session_id。"""
     lines = [json.dumps({"type": "text", "sessionID": "ses_9", "part": {"id": "p1", "text": "好的"}})]
     _fake_opencode(monkeypatch, lines)
-    result = opencode_client.chat("你好", session_id="ses_9")
+    result = opencode_client.chat("你好", session_id="ses_9", actor="admin")
     assert result == {"reply": "好的", "session_id": "ses_9", "ok": True}
 
 
@@ -540,7 +597,7 @@ def test_opencode_stream_error(monkeypatch):
     lines = [json.dumps({"type": "error", "sessionID": "ses_2",
                          "error": {"data": {"message": "模型不可用"}}})]
     _fake_opencode(monkeypatch, lines)
-    evts = list(opencode_client.chat_stream("你好"))
+    evts = list(opencode_client.chat_stream("你好", actor="admin"))
     assert evts[-1]["type"] == "error" and "模型不可用" in evts[-1]["message"]
     assert opencode_client.chat("你好")["ok"] is False
 
@@ -686,7 +743,8 @@ def test_skill_tools_and_catalog():
     db = SessionLocal()
     try:
         r = execute_tool("create_skill", db, {"name": "my-skill", "title": "我的技能",
-                                              "instructions": "先查再报"})
+                                              "instructions": "先查再报"},
+                         user=SimpleNamespace(username="admin", role="admin"))
         assert "skill" in r, r
 
         r = execute_tool("list_skills", db, {})
@@ -697,7 +755,8 @@ def test_skill_tools_and_catalog():
         r = execute_tool("create_skill", db, {"name": "x", "instructions": "y"}, allow_write=False)
         assert "error" in r
 
-        r = execute_tool("delete_skill", db, {"name": "my-skill"})
+        r = execute_tool("delete_skill", db, {"name": "my-skill"},
+                         user=SimpleNamespace(username="admin", role="admin"))
         assert r.get("deleted") is True
     finally:
         db.close()

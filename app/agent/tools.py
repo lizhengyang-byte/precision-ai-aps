@@ -7,15 +7,16 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from datetime import datetime, timedelta
 from typing import Any, Callable
 
 from sqlalchemy.orm import Session
 
-from .. import models, ops, services
+from .. import execution, models, ops, services
 from ..ai.config_store import tool_enabled
 from ..ai.insight import due_warnings, risk_radar
+from ..domain import BusinessRuleError
 from ..feasibility import feasibility_forecast
+from .documents import list_documents, propose_change, read_document, search_documents
 from .skills import create_skill, delete_skill, list_skills
 from .skills import serialize as serialize_skill
 
@@ -41,13 +42,14 @@ class Tool:
 
 # ---------------------------------------------------------------- 工具实现
 
-def _solve(db: Session, p: dict) -> dict:
+def _solve(db: Session, p: dict, user=None) -> dict:
     return services.run_schedule(
         db,
         strategy=p.get("strategy", "auto"),
         time_limit=float(p.get("time_limit", 20)),
         note=p.get("note", ""),
         freeze=bool(p.get("freeze", True)),
+        actor=user,
     )
 
 
@@ -149,54 +151,45 @@ def _diff(db: Session, p: dict) -> dict:
     return services.version_diff(db, int(p["base"]), int(p["target"]))
 
 
-def _report(db: Session, p: dict) -> dict:
-    assignment = db.query(models.Assignment).filter(models.Assignment.id == int(p["assignment_id"])).first()
-    if not assignment:
-        return {"error": "工序任务不存在"}
-    good = int(p.get("good_qty", 0))
-    scrap = int(p.get("scrap_qty", 0))
-    assignment.good_qty += good
-    assignment.scrap_qty += scrap
-    if p.get("actual_minutes") is not None:
-        assignment.actual_minutes = int(p["actual_minutes"])
-    assignment.reported_at = datetime.now()
-    if p.get("status") in ("planned", "doing", "done"):
-        assignment.status = p["status"]
-    elif assignment.good_qty >= assignment.quantity and assignment.quantity > 0:
-        assignment.status = "done"
-    elif assignment.good_qty > 0:
-        assignment.status = "doing"
-    db.add(models.ProgressReport(assignment_id=assignment.id, production_no=assignment.production_no,
-                                 good_qty=good, scrap_qty=scrap,
-                                 actual_minutes=int(p.get("actual_minutes", 0) or 0),
-                                 operator_name=p.get("operator_name", "") or assignment.operator_code,
-                                 note=p.get("note", "")))
-    if assignment.order_id:
-        order = db.get(models.Order, assignment.order_id)
-        if order and assignment.status == "done" and assignment.process_type != "inspect":
-            order.wip_status = "待检"
-    db.commit()
-    version = services.get_version(db, assignment.version_id)
-    return {"assignment": services.serialize_assignment(assignment),
-            "progress": services.progress_summary(db, version)}
+def _report(db: Session, p: dict, user=None) -> dict:
+    try:
+        return execution.report_progress(
+            db,
+            assignment_id=int(p["assignment_id"]),
+            good_qty=int(p.get("good_qty", 0)),
+            scrap_qty=int(p.get("scrap_qty", 0)),
+            actual_minutes=int(p["actual_minutes"]) if p.get("actual_minutes") is not None else None,
+            actual_start=p.get("actual_start"),
+            actual_end=p.get("actual_end"),
+            status=p.get("status"),
+            operator_name=p.get("operator_name", ""),
+            note=p.get("note", ""),
+            idempotency_key=p.get("idempotency_key"),
+            actor=user,
+        )
+    except (KeyError, TypeError, ValueError) as exc:
+        if isinstance(exc, BusinessRuleError):
+            raise
+        return {"error": f"报工参数无效：{exc}"}
 
 
-def _event(db: Session, p: dict) -> dict:
+def _event(db: Session, p: dict, user=None) -> dict:
+    # 自动重排是计划员权限，不能用「允许操作工登记事件」间接放行。
+    if p.get("auto_reschedule", True) and getattr(user, "role", "") not in WRITE_ROLES["solve_schedule"]:
+        raise BusinessRuleError("操作工可登记异常；自动重排需计划员执行，请设 auto_reschedule=false", 403)
     kind = p.get("kind", "maintenance")
-    now = datetime.now()
-    end = now + timedelta(minutes=int(p["duration_minutes"])) if p.get("duration_minutes") else None
     payload = {}
     if p.get("machine_code"):
         payload["machine_code"] = p["machine_code"]
     if p.get("worker_name"):
         payload["worker_name"] = p["worker_name"]
-    event = models.EventLog(kind=kind, payload=payload, message=p.get("message", ""),
-                            start=now, end=end, active=True)
-    db.add(event)
-    db.commit()
+    event = services.create_event(db, kind=kind, payload=payload, message=p.get("message", ""),
+                                 duration_minutes=int(p["duration_minutes"]) if p.get("duration_minutes") else None,
+                                 actor=user)
     result = {"event_id": event.id, "kind": event.kind, "message": event.message}
     if p.get("auto_reschedule", True):
-        result["version"] = services.run_schedule(db, strategy="auto", note=f"事件驱动重排：{event.message or kind}")
+        result["version"] = services.run_schedule(db, strategy="auto",
+                                                 note=f"事件驱动重排：{event.message or kind}", actor=user)
     return result
 
 
@@ -216,9 +209,42 @@ def _advice(db: Session, p: dict) -> dict:
     return services.latest_advice(db)
 
 
+def _order_trace(db: Session, p: dict) -> dict:
+    return execution.order_trace(db, str(p.get("code") or ""))
+
+
+def _order_receive(db: Session, p: dict, user=None) -> dict:
+    order = execution.transition_order(db, str(p.get("code") or ""), "receive", actor=user)
+    return {"order": order}
+
+
+def _order_deliver(db: Session, p: dict, user=None) -> dict:
+    order = execution.transition_order(db, str(p.get("code") or ""), "deliver", actor=user)
+    return {"order": order}
+
+
+# ---------------------------------------------------------------- 文档工具
+
+def _doc_search(db: Session, p: dict) -> dict:
+    return search_documents(db, str(p.get("query") or ""), int(p.get("limit", 8)))
+
+
+def _doc_read(db: Session, p: dict) -> dict:
+    return read_document(db, str(p.get("path") or ""), int(p.get("offset", 1)), int(p.get("limit", 160)))
+
+
+def _doc_list(db: Session, p: dict) -> dict:
+    return {"documents": list_documents(db)}
+
+
+def _doc_propose(db: Session, p: dict, user=None) -> dict:
+    return propose_change(db, str(p.get("path") or ""), str(p.get("content") or ""),
+                          str(p.get("note") or ""), created_by=getattr(user, "username", ""), actor=user)
+
+
 # ---------------------------------------------------------------- 技能库工具
 
-def _skill_create(db: Session, p: dict) -> dict:
+def _skill_create(db: Session, p: dict, user=None) -> dict:
     """自主新建/更新技能：把可复用方法沉淀进技能库。"""
     skill, err = create_skill(
         db,
@@ -228,7 +254,8 @@ def _skill_create(db: Session, p: dict) -> dict:
         instructions=str(p.get("instructions") or ""),
         category=str(p.get("category") or "通用"),
         source="created",
-        created_by="agent",
+        created_by=getattr(user, "username", ""),
+        actor=user,
     )
     if err:
         return {"error": err}
@@ -241,11 +268,11 @@ def _skill_list(db: Session, p: dict) -> dict:
     return {"skills": [serialize_skill(s) for s in rows]}
 
 
-def _skill_delete(db: Session, p: dict) -> dict:
+def _skill_delete(db: Session, p: dict, user=None) -> dict:
     ident = p.get("name") or p.get("id")
     if ident is None or (isinstance(ident, str) and not ident.strip()):
         return {"error": "缺少技能 name 或 id"}
-    if not delete_skill(db, ident):
+    if not delete_skill(db, ident, actor=user):
         return {"error": "技能不存在"}
     return {"deleted": True}
 
@@ -286,6 +313,9 @@ _SCHEMAS: dict[str, dict] = {
             "scrap_qty": {"type": "integer", "description": "报废数量"},
             "actual_minutes": {"type": "integer", "description": "实际加工工时（分钟）"},
             "status": {"type": "string", "enum": ["planned", "doing", "done"], "description": "报工后状态"},
+            "actual_start": {"type": "string", "description": "本次实际开工时间（ISO 日期时间）"},
+            "actual_end": {"type": "string", "description": "本次实际完工时间（ISO 日期时间）"},
+            "idempotency_key": {"type": "string", "description": "客户端幂等键，同一报工重试必须复用"},
             "operator_name": {"type": "string", "description": "报工人员姓名"},
             "note": {"type": "string", "description": "备注"},
         },
@@ -314,6 +344,48 @@ _SCHEMAS: dict[str, dict] = {
         "properties": {"day": {"type": "string", "description": "派工日期（YYYY-MM-DD），默认今天"}},
     },
     "get_strategy_advice": {"type": "object", "properties": {}},
+    "get_order_trace": {
+        "type": "object",
+        "properties": {"code": {"type": "string", "description": "生产编号"}},
+        "required": ["code"],
+    },
+    "receive_order": {
+        "type": "object",
+        "properties": {"code": {"type": "string", "description": "已终检待入库的生产编号"}},
+        "required": ["code"],
+    },
+    "deliver_order": {
+        "type": "object",
+        "properties": {"code": {"type": "string", "description": "已入库的生产编号"}},
+        "required": ["code"],
+    },
+    "search_documents": {
+        "type": "object",
+        "properties": {
+            "query": {"type": "string", "description": "关键词；多个空格分隔词需同时出现在同一行"},
+            "limit": {"type": "integer", "description": "最多返回条数，默认 8、上限 20"},
+        },
+        "required": ["query"],
+    },
+    "read_document": {
+        "type": "object",
+        "properties": {
+            "path": {"type": "string", "description": "检索返回的相对路径，如 docs/03-系统架构.md"},
+            "offset": {"type": "integer", "description": "起始行，从 1 开始"},
+            "limit": {"type": "integer", "description": "读取行数，默认 160、上限 400"},
+        },
+        "required": ["path"],
+    },
+    "list_documents": {"type": "object", "properties": {}},
+    "propose_document_change": {
+        "type": "object",
+        "properties": {
+            "path": {"type": "string", "description": "已登记受控文档路径"},
+            "content": {"type": "string", "description": "完整拟议内容，不是补丁"},
+            "note": {"type": "string", "description": "变更原因与影响"},
+        },
+        "required": ["path", "content", "note"],
+    },
     "create_skill": {
         "type": "object",
         "properties": {
@@ -352,6 +424,13 @@ TOOLS: list[Tool] = [
     Tool("get_oee", "设备与整体 OEE（可用率/性能率/良品率）。", _SCHEMAS["get_oee"], _oee, category="产能"),
     Tool("get_dispatch", "当日派工单（含换型、冻结标识）。", _SCHEMAS["get_dispatch"], _dispatch, category="派工"),
     Tool("get_strategy_advice", "排产策略推荐与可解释因子。", _SCHEMAS["get_strategy_advice"], _advice, category="AI"),
+    Tool("get_order_trace", "按生产编号追溯订单、执行版本、工序、报工与关联文档。", _SCHEMAS["get_order_trace"], _order_trace, category="执行"),
+    Tool("receive_order", "终检完成后办理生产订单入库。", _SCHEMAS["receive_order"], _order_receive, category="执行", read_only=False),
+    Tool("deliver_order", "已入库生产订单确认交付。", _SCHEMAS["deliver_order"], _order_deliver, category="执行", read_only=False),
+    Tool("search_documents", "检索受控业务/系统文档，返回原文路径、行号与片段。", _SCHEMAS["search_documents"], _doc_search, category="文档"),
+    Tool("read_document", "按路径和行范围读取受控文档原文。", _SCHEMAS["read_document"], _doc_read, category="文档"),
+    Tool("list_documents", "列出 AI 可访问的受控文档及版本。", _SCHEMAS["list_documents"], _doc_list, category="文档"),
+    Tool("propose_document_change", "提交受控文档结构/内容变更提案；不直接覆写，需人工审批生效。", _SCHEMAS["propose_document_change"], _doc_propose, category="文档", read_only=False),
     Tool("create_skill", "把可复用方法/流程沉淀成技能并写入技能库（同名覆盖更新），供以后复用。", _SCHEMAS["create_skill"], _skill_create, category="技能", read_only=False),
     Tool("list_skills", "列出技能库里的现有技能（含名称、用途、执行指引）。", _SCHEMAS["list_skills"], _skill_list, category="技能"),
     Tool("delete_skill", "按 name 或 id 删除技能库里的一个技能。", _SCHEMAS["delete_skill"], _skill_delete, category="技能", read_only=False),
@@ -361,6 +440,16 @@ TOOL_MAP: dict[str, Tool] = {t.name: t for t in TOOLS}
 
 # 会改动数据的工具：只读模式下既不发给模型，也不允许执行
 WRITE_TOOLS: set[str] = {t.name for t in TOOLS if not t.read_only}
+WRITE_ROLES: dict[str, set[str]] = {
+    "solve_schedule": {"planner", "admin"},
+    "report_progress": {"operator", "planner", "admin"},
+    "register_event": {"operator", "planner", "admin"},
+    "receive_order": {"operator", "planner", "admin"},
+    "deliver_order": {"planner", "admin"},
+    "propose_document_change": {"planner", "admin"},
+    "create_skill": {"planner", "admin"},
+    "delete_skill": {"planner", "admin"},
+}
 
 
 def tool_schemas(allow_write: bool = True) -> list[dict]:
@@ -368,15 +457,46 @@ def tool_schemas(allow_write: bool = True) -> list[dict]:
     return [t.schema() for t in TOOLS if t.enabled() and (allow_write or t.read_only)]
 
 
-def execute_tool(name: str, db: Session, params: dict, allow_write: bool = True) -> dict:
+def _execute_event(db: Session, p: dict) -> dict:
+    """兼容旧 CLI：写操作必须显式绑定已认证的本地 CLI 操作人。"""
+    import os
+
+    from ..models_ext import User
+
+    username = os.getenv("APS_CLI_USERNAME", "").strip()
+    user = db.query(User).filter(User.username == username, User.active.is_(True)).first()
+    if user is None:
+        return {"error": "写操作需要 APS_CLI_USERNAME 指向有效账号；未认证请求不会以管理员执行"}
+    return execute_tool("register_event", db, p, user=user)
+
+
+def execute_tool(name: str, db: Session, params: dict, allow_write: bool = True, user=None) -> dict:
     tool = TOOL_MAP.get(name)
     if tool is None:
         return {"error": f"未知工具 {name}"}
     if not allow_write and not tool.read_only:
         return {"error": f"只读模式，未执行：{name}"}
+    if not tool.read_only:
+        role = getattr(user, "role", "") if user is not None else ""
+        if user is None or not getattr(user, "username", "") or role not in WRITE_ROLES.get(name, set()):
+            return {"error": f"当前角色 {role or '未认证'} 无权执行：{name}"}
     try:
-        result = tool.fn(db, params or {})
+        if tool.name in ("propose_document_change", "create_skill", "delete_skill", "solve_schedule", "register_event",
+                         "report_progress", "receive_order", "deliver_order"):
+            result = tool.fn(db, params or {}, user=user)
+        else:
+            result = tool.fn(db, params or {})
+        if not tool.read_only and name not in ("report_progress", "receive_order", "deliver_order",
+                                               "register_event", "solve_schedule", "propose_document_change",
+                                               "create_skill", "delete_skill"):
+            ops.add_audit(db, user, f"agent.tool.{name}", name,
+                      {"params": params or {}, "ok": not (isinstance(result, dict) and result.get("error"))})
+            db.commit()
         json.dumps(result, ensure_ascii=False, default=str)  # 校验可序列化
         return result
+    except BusinessRuleError as exc:
+        db.rollback()
+        return {"error": str(exc)}
     except Exception as exc:  # noqa: BLE001
+        db.rollback()
         return {"error": f"{name} 执行失败：{exc}"}

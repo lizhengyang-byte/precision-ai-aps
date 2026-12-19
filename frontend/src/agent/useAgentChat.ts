@@ -35,7 +35,7 @@ export interface Msg {
 }
 
 export const ENGINES = [
-  { key: 'auto', label: '自动', tip: '自动选择引擎（优先内置循环，不可用时自动降级）' },
+  { key: 'auto', label: '自动', tip: '优先扩展引擎（opencode），不可用或未启用时使用内置循环' },
   { key: 'local', label: '内置', tip: '内置智能体循环：token 级流式输出 + 工具进度' },
   { key: 'opencode', label: '扩展', tip: '扩展引擎：多轮会话 + 工具权限自动放行' },
 ]

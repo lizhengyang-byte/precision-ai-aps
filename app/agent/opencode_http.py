@@ -8,10 +8,10 @@ opencode CLI 的 `run --format json` 只在文本片段**结束**时发事件（
 | POST | /session | 新建会话 |
 | POST | /session/{id}/message | 发送提示词（阻塞到本轮结束，返回完整消息） |
 | GET | /event | SSE 事件流：`message.part.delta` 即 token 级增量 |
-| POST | /permission/{id}/reply | 放行工具权限（等价于 CLI 的 `--auto`） |
+| POST | /permission/{id}/reply | 仅对白名单 APS MCP 工具放行一次，其余权限拒绝 |
 | POST | /session/{id}/abort | 超时或客户端断开时中止本轮 |
 
-服务端进程全局复用一个（懒启动、挂了自动重拉），事件按 sessionID 过滤，因此并发会话互不干扰。
+服务端进程按「账号 × 权限模式」复用（懒启动、挂了自动重拉），事件按 sessionID 过滤，因此并发会话互不干扰。
 所有请求都走 `trust_env=False`，避免本机代理把 localhost 请求转走。
 """
 from __future__ import annotations
@@ -34,10 +34,11 @@ from .events import normalize_tool_name, tool_label, tool_summary
 log = logging.getLogger("aps.opencode")
 
 ROOT = opencode_gen.ROOT
-DENIED_PERMISSIONS = {"bash", "edit", "write", "webfetch"}  # opencode.json 里已 deny，不自动放行
+DENIED_PERMISSIONS = {"bash", "edit", "write", "webfetch", "external_directory", "question"}
 
 _lock = threading.Lock()
-_state: dict = {"proc": None, "base": "", "readonly": False}
+# 每个身份×权限模式独立进程：绝不因另一个用户切换模式而重启正在执行的会话。
+_servers: dict[tuple[str, bool], dict] = {}
 
 
 # ---------------------------------------------------------------- 服务端进程
@@ -54,35 +55,38 @@ def _alive(proc: subprocess.Popen | None) -> bool:
     return proc is not None and proc.poll() is None
 
 
-def _stop_locked() -> None:
-    proc = _state.get("proc")
+def _stop_entry(entry: dict) -> None:
+    proc = entry.get("proc")
     if _alive(proc):
         proc.terminate()
         try:
             proc.wait(timeout=5)
         except Exception:  # noqa: BLE001
             proc.kill()
-    _state.update(proc=None, base="", readonly=False)
+    entry.update(proc=None, base="")
 
 
-def ensure_server(timeout: float = 90.0, readonly: bool = False) -> tuple[str, bool]:
-    """确保 opencode 服务端在跑，返回 (base url, 是否因权限模式变化而重启)；启动失败抛异常。
+def _stop_locked() -> None:
+    for entry in _servers.values():
+        _stop_entry(entry)
+    _servers.clear()
 
-    服务端进程全局复用一个；readonly 与运行中的进程不一致时重启该进程
-    （MCP 桥接按 APS_AGENT_READONLY 决定暴露哪些工具，只能在进程启动时确定）。
-    """
+
+def ensure_server(timeout: float = 90.0, readonly: bool = True, actor: str = "") -> tuple[str, bool]:
+    """确保该账号与权限模式的服务端在跑；每个 (actor, readonly) 进程相互独立。"""
+    if not actor.strip():
+        raise RuntimeError("opencode 需要已认证的 APS 操作人")
+    key = (actor.strip(), readonly)
     with _lock:
-        if _alive(_state["proc"]) and _state["base"]:
-            if _state.get("readonly") == readonly:
-                return _state["base"], False
-            log.info("权限模式切换为%s，重启 opencode 服务端", "只读" if readonly else "可执行")
-            _stop_locked()
+        entry = _servers.get(key)
+        if entry and _alive(entry.get("proc")) and entry.get("base"):
+            return entry["base"], False
 
         opencode_gen.write_project_files()  # 确保 opencode.json 与当前模型/配置一致
         port = _free_port()
         proc = subprocess.Popen(
-            [opencode_client.command(), "serve", "--port", str(port), "--hostname", "127.0.0.1"],
-            cwd=str(ROOT), env=opencode_client.run_env(readonly=readonly),
+            [opencode_client.command(), "serve", "--port", str(port), "--hostname", "127.0.0.1", "--pure"],
+            cwd=str(ROOT), env=opencode_client.run_env(readonly=readonly, actor=actor),
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         )
         base = f"http://127.0.0.1:{port}"
@@ -102,8 +106,8 @@ def ensure_server(timeout: float = 90.0, readonly: bool = False) -> tuple[str, b
         if not ready:
             proc.kill()
             raise RuntimeError(f"opencode 服务端 {timeout:.0f}s 内未就绪")
-        _state.update(proc=proc, base=base, readonly=readonly)
-        log.info("opencode 服务端已启动：%s", base)
+        _servers[key] = {"proc": proc, "base": base, "readonly": readonly, "actor": actor}
+        log.info("opencode 服务端已启动：%s actor=%s readonly=%s", base, actor, readonly)
         return base, False
 
 
@@ -141,7 +145,7 @@ class StreamState:
         return part.get("sessionID") == self.session_id
 
     def _is_assistant(self, message_id: str | None) -> bool:
-        """用户消息的片段不输出；角色尚未到达时按助手处理（宁可多输出，不可漏增量）。"""
+        """用户消息的片段不输出；角色尚未到达时先不输出，避免泄漏同会话用户内容。"""
         return self.roles.get(message_id or "") != "user"
 
     def feed(self, evt: dict) -> list[dict]:
@@ -260,11 +264,12 @@ def _new_session(base: str, title: str) -> str:
 
 
 def _reply_permission(base: str, request_id: str, permission: str) -> None:
-    reply = "reject" if permission in DENIED_PERMISSIONS else "once"
+    """只放行 APS 域工具，shell、文件编辑、网页访问及未知权限一律拒绝。"""
+    reply = "once" if permission.startswith("aps_") and permission not in DENIED_PERMISSIONS else "reject"
     try:
         _post(base, f"/permission/{request_id}/reply", {"reply": reply}, 10)
     except Exception as exc:  # noqa: BLE001
-        log.warning("放行权限失败：%s", exc)
+        log.warning("权限拒绝回执失败：%s", exc)
 
 
 def chat_stream(message: str, session_id: str | None = None, timeout: float = 300.0,

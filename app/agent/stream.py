@@ -5,8 +5,8 @@
 - opencode opencode 子进程（opencode_client.py）：片段级增量 + 工具事件 + 多轮 session；
 - rules    未配置大模型时的兜底：只做确定性指令解析，并提示如何启用对话。
 
-``engine="auto"`` 时优先用内置循环（流式体验最好、工具与系统同源），
-opencode 不可用时自动降级，不重复执行已开始的写操作。
+``engine="auto"`` 时在 opencode 可用且配置启用时优先使用扩展引擎，否则用内置循环；
+opencode 启动失败时仅在本轮尚未产生正文/写操作前回退。
 """
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ from collections.abc import Iterator
 
 from sqlalchemy.orm import Session
 
-from ..ai.config_store import llm_available, resolve_llm
+from ..ai.config_store import get_config, llm_available, resolve_llm
 from ..ai.nlu import parse_instruction
 from . import opencode_client
 from .loop import NO_LLM_MESSAGE, run_agent_stream
@@ -27,7 +27,8 @@ def resolve_engine(requested: str | None) -> str:
     if req not in ENGINES:
         req = "auto"
     if req == "auto":
-        return "local"
+        cfg = get_config().get("opencode", {})
+        return "opencode" if cfg.get("enabled", True) and opencode_client.available() else "local"
     if req == "opencode" and not opencode_client.available():
         return "local"
     return req
@@ -53,7 +54,8 @@ def _rules_fallback(db: Session, message: str) -> Iterator[dict]:
 
 
 def stream_agent(db: Session, message: str, history: list[dict] | None = None,
-                 session_id: str | None = None, engine: str = "auto", readonly: bool = False) -> Iterator[dict]:
+                 session_id: str | None = None, engine: str = "auto", readonly: bool = True,
+                 actor: str = "", user=None) -> Iterator[dict]:
     """执行一轮对话并逐事件 yield（事件协议见 events.py）。
 
     readonly=True 为只读权限：两种引擎都只暴露/只允许只读工具。
@@ -72,6 +74,6 @@ def stream_agent(db: Session, message: str, history: list[dict] | None = None,
     yield {"type": "start", "engine": target, "model": active["model"], "source": active.get("name", "")}
 
     if target == "opencode":
-        yield from opencode_client.chat_stream(message, session_id=session_id, readonly=readonly)
+        yield from opencode_client.chat_stream(message, session_id=session_id, readonly=readonly, actor=actor)
     else:
-        yield from run_agent_stream(db, message, history, allow_write=not readonly)
+        yield from run_agent_stream(db, message, history, allow_write=not readonly, user=user)

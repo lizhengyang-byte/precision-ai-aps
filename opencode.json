@@ -20,7 +20,9 @@
     "bash": "deny",
     "edit": "deny",
     "write": "deny",
-    "webfetch": "deny"
+    "webfetch": "deny",
+    "external_directory": "deny",
+    "question": "deny"
   },
   "mcp": {
     "aps": {

@@ -43,10 +43,18 @@ def _dump(obj) -> None:
 
 
 def _tool(name: str, params: dict | None = None) -> dict:
-    from .agent.tools import execute_tool
+    from .agent.tools import WRITE_TOOLS, execute_tool
+    from .models_ext import User
+
     db = _db()
     try:
-        return execute_tool(name, db, params or {})
+        user = None
+        if name in WRITE_TOOLS:
+            username = os.getenv("APS_CLI_USERNAME", "").strip()
+            user = db.query(User).filter(User.username == username, User.active.is_(True)).first()
+            if user is None:
+                return {"error": "写操作需要 APS_CLI_USERNAME 指向有效账号；未认证不会以管理员执行"}
+        return execute_tool(name, db, params or {}, user=user)
     finally:
         db.close()
 

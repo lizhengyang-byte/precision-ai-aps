@@ -25,6 +25,7 @@ import mcp.types as types  # noqa: E402
 from mcp.server import Server  # noqa: E402
 
 from ..database import SessionLocal, init_db  # noqa: E402
+from ..models_ext import User  # noqa: E402
 from .tools import TOOL_MAP, TOOLS, execute_tool  # noqa: E402
 
 log = logging.getLogger("aps.mcp")
@@ -56,11 +57,20 @@ async def _call_tool(ctx, params: types.CallToolRequestParams) -> types.CallTool
         )
     db = SessionLocal()
     try:
-        result = execute_tool(name, db, arguments, allow_write=not readonly())
+        username = os.getenv("APS_AGENT_ACTOR", "").strip()
+        user = db.query(User).filter(User.username == username, User.active.is_(True)).first()
+        if user is None:
+            return types.CallToolResult(
+                is_error=True,
+                content=[types.TextContent(type="text", text=json.dumps(
+                    {"error": "MCP 操作人未认证或已停用，拒绝执行"}, ensure_ascii=False))],
+            )
+        result = execute_tool(name, db, arguments, allow_write=not readonly(), user=user)
     finally:
         db.close()
     return types.CallToolResult(
         content=[types.TextContent(type="text", text=json.dumps(result, ensure_ascii=False, default=str))],
+        is_error=isinstance(result, dict) and bool(result.get("error")),
     )
 
 
@@ -78,13 +88,7 @@ def main() -> None:
     import anyio
     from mcp.server.stdio import stdio_server
 
-    init_db()
-    from ..seed import seed_if_empty  # 首次启动灌入演示数据，保证 opencode 会话有数据可查
-    db = SessionLocal()
-    try:
-        seed_if_empty(db)
-    finally:
-        db.close()
+    init_db()  # 仅确保表结构存在；MCP 子进程绝不自动灌演示数据。
 
     server = build_server()
 

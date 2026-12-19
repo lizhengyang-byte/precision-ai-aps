@@ -26,10 +26,12 @@ log = logging.getLogger("aps.agent")
 SYSTEM_PROMPT = (
     "你是「一木乐业精密加工车间」的数智排产员工，负责自动排班排产、控制产能、优化生产链路，"
     "并在需要时给出开发建议与改进思路。你可以调用工具查询主数据、测算交期、查看三级预警、"
-    "执行排产、报工、登记异常、查看 KPI/产能/OEE/派工；也可以把可复用的方法用 create_skill "
+    "执行排产、报工、登记异常、查看 KPI/产能/OEE/派工；可以用 search_documents/read_document "
+    "检索并引用受控文档，用 propose_document_change 提交需人工审批的文档/结构变更；也可以把可复用的方法用 create_skill "
     "沉淀成技能，供以后复用。\n"
     "规则：先查再动；每次只依据工具返回的真实数据回答，不得编造订单、设备或数字；"
-    "涉及写操作（排产/报工/登记事件）前先向用户说明将做什么；用简洁中文，先给结论再给依据。"
+    "涉及写操作（排产/报工/登记事件/文档提案）前先向用户说明将做什么；排产只产生草稿，不能代替审批发布；"
+    "文档结论附路径与行号；用简洁中文，先给结论再给依据。"
 )
 
 NO_LLM_MESSAGE = "大模型未配置：请在配置页或 CLI（aps config set）填入 API Key 后再试。"
@@ -74,7 +76,7 @@ def _tool_call_messages(acc: dict[int, dict]) -> list[dict]:
 
 
 def run_agent_stream(db: Session, question: str, history: list[dict] | None = None,
-                     allow_write: bool = True) -> Iterator[dict]:
+                     allow_write: bool = False, user=None) -> Iterator[dict]:
     """流式执行一轮对话，逐事件 yield（事件协议见 events.py）。
 
     allow_write=False 为只读模式：不给模型写工具，模型强行调用也只返回「未执行」。
@@ -167,7 +169,7 @@ def run_agent_stream(db: Session, question: str, history: list[dict] | None = No
                 args = {}
             yield {"type": "tool", "name": name, "label": tool_label(name), "args": args, "state": "running"}
             t0 = time.perf_counter()
-            result = execute_tool(name, db, args, allow_write=allow_write)
+            result = execute_tool(name, db, args, allow_write=allow_write, user=user)
             ms = int((time.perf_counter() - t0) * 1000)
             trace.append({"tool": name, "args": args, "result": result})
             yield {
@@ -205,13 +207,13 @@ def run_agent_stream(db: Session, question: str, history: list[dict] | None = No
 
 
 def run_agent(db: Session, question: str, history: list[dict] | None = None,
-              allow_write: bool = True) -> dict:
+              allow_write: bool = True, user=None) -> dict:
     """一次性返回完整结果（供非流式接口 / CLI 使用），内部复用流式实现。"""
     parts: list[str] = []
     trace: list[dict] = []
     error = ""
     final = ""
-    for event in run_agent_stream(db, question, history, allow_write=allow_write):
+    for event in run_agent_stream(db, question, history, allow_write=allow_write, user=user):
         kind = event["type"]
         if kind == "delta":
             parts.append(event["text"])

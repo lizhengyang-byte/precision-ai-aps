@@ -37,6 +37,13 @@ TOOL_LABELS: dict[str, str] = {
     "get_oee": "计算 OEE",
     "get_dispatch": "生成派工单",
     "get_strategy_advice": "策略推荐",
+    "get_order_trace": "追溯生产订单",
+    "receive_order": "办理完工入库",
+    "deliver_order": "确认订单交付",
+    "search_documents": "检索受控文档",
+    "read_document": "读取受控文档",
+    "list_documents": "列出受控文档",
+    "propose_document_change": "提交文档变更提案",
     "create_skill": "新建技能",
     "list_skills": "读取技能库",
     "delete_skill": "删除技能",
@@ -131,6 +138,20 @@ def tool_summary(name: str, result: object) -> str:
         if name == "get_feasibility":
             orders = result.get("orders") or []
             return f"{len(orders)} 单已测算"
+        if name in ("receive_order", "deliver_order"):
+            order = result.get("order") or {}
+            return f"{order.get('code', '')} · {order.get('wip_status', '')}"
+        if name == "get_order_trace":
+            return f"{len(result.get('operations') or [])} 道工序 · {len(result.get('reports') or [])} 次报工"
+        if name == "search_documents":
+            return f"{len(result.get('matches') or [])} 处原文"
+        if name == "read_document":
+            return f"{result.get('path', '')} · {result.get('returned_lines', 0)} 行"
+        if name == "list_documents":
+            return f"{len(result.get('documents') or [])} 份文档"
+        if name == "propose_document_change":
+            p = result.get("proposal") or {}
+            return f"提案 #{p.get('id', '')} · 待审批"
         if name == "create_skill":
             s = result.get("skill") or {}
             return f"技能 {s.get('name', '')} {s.get('title', '')}".strip()
